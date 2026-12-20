@@ -139,6 +139,7 @@
     winT: 0,
     workerPhase: "idle",
     workerT: 0,
+    chaiStreak: 0,
     pointer: { x: 0, y: 0, down: false, id: null },
     drag: null,
     hover: null,
@@ -395,7 +396,7 @@
     const L = state.layout;
     ctx.font = "bold " + (L.compact ? 13 : 14) + "px Trebuchet MS, sans-serif";
     const tw = Math.min(state.w - 20, ctx.measureText(state.message).width + 24);
-    const my = L.hudH + 8 + (state.workerPhase === "auto" ? 30 : 0);
+    const my = L.hudH + 8 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0);
     const width = Math.min(tw, state.w - 20);
     const x = (state.w - width) / 2;
     return { x, y: my, w: width, h: 28 };
@@ -409,7 +410,7 @@
   function floatBlocked(fx, fy, half) {
     const L = state.layout;
     const label = { x: fx - half, y: fy - 16, w: half * 2, h: 22 };
-    if (fy < L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0) || fy > L.ground - 8) return true;
+    if (fy < L.hudH + 18 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0) || fy > L.ground - 8) return true;
     if (L.dockTop && fy > L.dockTop - 10) return true;
     const status = statusBox();
     if (status && rectsOverlap(label, status, 10)) return true;
@@ -669,6 +670,7 @@
     state.winT = 0;
     state.workerPhase = "idle";
     state.workerT = 0;
+    state.chaiStreak = 0;
     state.samosa = null;
     state.frying = false;
     state.fryT = 0;
@@ -754,7 +756,7 @@
     if (customer.modi) modiTip(customer);
     else if (customer.reaction === "😊") maybeTip(customer);
     beep(orderOk ? 480 : 180, 0.08, orderOk ? "triangle" : "square", 0.05);
-    noteComboServe();
+    noteChaiServe();
     return true;
   }
 
@@ -779,8 +781,8 @@
     state.samosa = null;
     say("Samosa served. Catch the rupees!");
     if (customer.reaction === "😊") maybeTip(customer);
-    noteComboServe();
     beep(520, 0.08, "triangle", 0.05);
+    state.chaiStreak = 0;
     return true;
   }
 
@@ -832,7 +834,7 @@
     if (earned >= 100000) return 4;
     if (earned >= 70000) return 3;
     if (earned >= 40000) return 2;
-    if (earned >= 15000) return 1;
+    if (earned >= 20000) return 1;
     return 0;
   }
 
@@ -840,7 +842,7 @@
     const L = state.layout;
     let top = L.hudH + 10;
     if (state.mode === "play" && state.messageT > 0) top += 36;
-    if (state.mode === "play" && state.workerPhase === "auto") top += 30;
+    if (state.mode === "play" && (state.workerPhase === "auto" || state.workerPhase === "cooldown")) top += 30;
     // Portrait order text sits under the header, so the stall stops below it.
     if (L.portrait) top += 58;
     return top;
@@ -1366,6 +1368,7 @@
           c.phase = "leave";
           c.angry = true;
           state.combo = 0;
+          state.chaiStreak = 0;
           say(c.modi ? "Narendra Modi left." : c.engineer ? "The engineer left. Order expired." : "A regular walked off.");
           state.shake = 0.2;
         }
@@ -1414,25 +1417,40 @@
     state.coins = state.coins.filter(c => !c.lost && !c.caught);
   }
 
-  const WORKER_AUTO_SECONDS = 20;
+  const WORKER_AUTO_SECONDS = 15;
+  const WORKER_COOLDOWN_SECONDS = 50;
+  const CHAI_STREAK_NEEDED = 4;
 
   function startWorkerAuto() {
     state.workerPhase = "auto";
     state.workerT = WORKER_AUTO_SECONDS;
-    say("Combo of 3. Workers are running the stall.", 2.2);
+    state.chaiStreak = 0;
+    say("Four chai in a row. Workers are running the stall.", 2.2);
   }
 
-  function stopWorkerAuto() {
-    state.workerPhase = "idle";
-    state.workerT = 0;
-    state.combo = 0;
+  function startWorkerCooldown() {
+    state.workerPhase = "cooldown";
+    state.workerT = WORKER_COOLDOWN_SECONDS;
+    state.chaiStreak = 0;
     say("Workers stepped back. You run the stall.", 2.2);
   }
 
-  function noteComboServe() {
-    // A combo of 3 means three serves in a row before a customer wait expires or a payment is missed.
-    if (state.mode !== "play" || state.workerPhase === "auto") return;
-    if (state.combo === 3) startWorkerAuto();
+  function workersHaveJoined() {
+    return !!(state.layout && stallBox().workers >= 2);
+  }
+
+  function maybeStartWorkerAuto() {
+    if (state.mode !== "play" || state.workerPhase !== "idle") return;
+    if (!workersHaveJoined()) return;
+    if (state.chaiStreak < CHAI_STREAK_NEEDED) return;
+    startWorkerAuto();
+  }
+
+  function noteChaiServe() {
+    if (state.mode !== "play") return;
+    if (state.workerPhase === "auto" || state.workerPhase === "cooldown") return;
+    state.chaiStreak += 1;
+    maybeStartWorkerAuto();
   }
 
   function runWorkerShift() {
@@ -1461,22 +1479,36 @@
   }
 
   function updateWorkers(dt) {
-    if (state.mode !== "play" || state.workerPhase !== "auto") return;
+    if (state.mode !== "play") return;
+    if (state.workerPhase === "idle") {
+      maybeStartWorkerAuto();
+      return;
+    }
     state.workerT -= dt;
-    runWorkerShift();
-    if (state.mode === "play" && state.workerT <= 0) stopWorkerAuto();
+    if (state.workerPhase === "auto") {
+      runWorkerShift();
+      if (state.mode === "play" && state.workerT <= 0) startWorkerCooldown();
+    } else if (state.workerPhase === "cooldown" && state.workerT <= 0) {
+      state.workerPhase = "idle";
+      state.workerT = 0;
+      state.chaiStreak = 0;
+    }
   }
 
   function drawWorkerStatus() {
-    if (state.mode !== "play" || state.workerPhase !== "auto" || !state.layout) return;
+    if (state.mode !== "play" || !state.layout) return;
+    if (state.workerPhase !== "auto" && state.workerPhase !== "cooldown") return;
     const L = state.layout;
     const secs = Math.max(0, Math.ceil(state.workerT));
-    const text = "Workers automated · " + secs + "s left";
+    const auto = state.workerPhase === "auto";
+    const text = auto
+      ? "Workers automated · " + secs + "s left"
+      : "Cooldown · " + secs + "s left";
     ctx.font = "bold " + (L.compact ? 12 : 13) + "px Trebuchet MS, sans-serif";
     const tw = Math.min(state.w - 20, ctx.measureText(text).width + 22);
     const x = (state.w - tw) / 2;
     const y = L.hudH + 6;
-    ctx.fillStyle = "rgba(47, 111, 78, 0.92)";
+    ctx.fillStyle = auto ? "rgba(47, 111, 78, 0.92)" : "rgba(40, 22, 16, 0.88)";
     roundRect(x, y, tw, 24, 8);
     ctx.fill();
     ctx.fillStyle = "#fff6e8";
@@ -1866,7 +1898,7 @@
       ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 100));
+      const ey = Math.max(L.hudH + 18 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0), c.y - (L.short ? 86 : 100));
       ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1878,7 +1910,7 @@
       ctx.font = (L.compact ? 20 : 22) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      let ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 98));
+      let ey = Math.max(L.hudH + 18 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0), c.y - (L.short ? 86 : 98));
       ctx.fillText(waitEmoji(c), clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1926,7 +1958,7 @@
     const L = state.layout;
     const font = L.compact ? 12 : 13;
     const stall = stallBox();
-    let topMin = L.hudH + 8 + (state.workerPhase === "auto" ? 30 : 0);
+    let topMin = L.hudH + 8 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0);
     if (state.messageT > 0) topMin += 36;
 
     let maxW = L.portrait ? state.w - 24 - state.safe.l - state.safe.r : Math.min(250, state.w - stall.right - 28);
@@ -2397,7 +2429,7 @@
         ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 100));
+        const ey = Math.max(L.hudH + 18 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0), c.y - (L.short ? 86 : 100));
         ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
         ctx.textBaseline = "alphabetic";
       }
@@ -2499,6 +2531,7 @@
       combo: state.combo,
       workerPhase: state.workerPhase,
       workerT: state.workerT,
+      chaiStreak: state.chaiStreak,
       workerCount: state.layout ? stallBox().workers : 1,
       portfolio: (() => {
         const el = portfolioButton();
