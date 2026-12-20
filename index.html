@@ -40,10 +40,47 @@
       touch-action: none;
       cursor: pointer;
     }
+    #portfolio {
+      position: fixed;
+      z-index: 5;
+      top: calc(6px + var(--sat));
+      right: calc(8px + var(--sar));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 88px;
+      height: 30px;
+      padding: 0 12px;
+      border: 1px solid rgba(255, 210, 122, 0.85);
+      border-radius: 8px;
+      background: rgba(30, 16, 12, 0.92);
+      color: #fff6e8;
+      font: bold 13px "Trebuchet MS", "Segoe UI", sans-serif;
+      letter-spacing: 0.01em;
+      text-decoration: none;
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+    }
+    #portfolio:hover,
+    #portfolio:focus-visible {
+      background: #8a3b1d;
+      outline: none;
+    }
+    @media (max-width: 420px) {
+      #portfolio {
+        min-width: 80px;
+        height: 28px;
+        padding: 0 10px;
+        font-size: 12px;
+      }
+    }
   </style>
 </head>
 <body>
   <canvas id="game" aria-label="Chai Shop game"></canvas>
+  <a id="portfolio" href="https://shobith-lark.vercel.app" target="_blank" rel="noopener noreferrer">Portfolio</a>
   <script>
 (() => {
   "use strict";
@@ -161,6 +198,24 @@
       state.samosa.y = state.layout.fryerY - 10 * state.layout.scale;
     }
     for (const c of state.customers) c.y = state.layout.ground - 8;
+    placePortfolioButton();
+  }
+
+  function portfolioButton() {
+    return document.getElementById("portfolio");
+  }
+
+  function portfolioReserve() {
+    const el = portfolioButton();
+    if (!el) return 0;
+    return Math.ceil(el.getBoundingClientRect().width) + 14;
+  }
+
+  function placePortfolioButton() {
+    const el = portfolioButton();
+    if (!el) return;
+    el.style.top = "calc(6px + var(--sat))";
+    el.style.right = "calc(8px + var(--sar))";
   }
 
   function showKeyHints() {
@@ -1054,6 +1109,10 @@
     };
   }
 
+  function onPortfolioPointer(e) {
+    e.stopPropagation();
+  }
+
   function onDown(e) {
     e.preventDefault();
     if (state.pointer.down && state.pointer.id != null && e.pointerId !== state.pointer.id) return;
@@ -1204,6 +1263,13 @@
   window.addEventListener("keydown", onKey);
 
   function blockGesture(e) { e.preventDefault(); }
+  const portfolioLink = portfolioButton();
+  if (portfolioLink) {
+    portfolioLink.addEventListener("pointerdown", onPortfolioPointer);
+    portfolioLink.addEventListener("pointerup", onPortfolioPointer);
+    portfolioLink.addEventListener("click", onPortfolioPointer);
+    portfolioLink.addEventListener("touchstart", onPortfolioPointer, { passive: true });
+  }
   canvas.addEventListener("pointerdown", onDown, { passive: false });
   canvas.addEventListener("pointermove", onMove, { passive: false });
   canvas.addEventListener("pointerup", onUp, { passive: false });
@@ -1884,7 +1950,8 @@
     ctx.fillRect(0, L.dockTop, state.w, L.barH);
 
     const leftX = 10 + state.safe.l;
-    const rightX = state.w - 10 - state.safe.r;
+    const portfolioSlot = portfolioReserve();
+    const rightX = state.w - 10 - state.safe.r - portfolioSlot;
     const midGap = 12;
     function pairFits(leftText, leftFont, rightText, rightFont) {
       ctx.font = leftFont;
@@ -1966,10 +2033,10 @@
       ctx.textAlign = "right";
       ctx.fillStyle = "#ffd0c2";
       ctx.font = "13px Trebuchet MS, sans-serif";
-      ctx.fillText(engineer, state.w - 12, top + 24);
+      ctx.fillText(engineer, rightX, top + 24);
       ctx.fillStyle = "#fff";
       ctx.font = "12px Trebuchet MS, sans-serif";
-      ctx.fillText("Wallet  " + inr(state.rupees) + "   Served  " + state.served, state.w - 12, top + 44);
+      ctx.fillText("Wallet  " + inr(state.rupees) + "   Served  " + state.served, rightX, top + 44);
     }
 
     // progress
@@ -2135,7 +2202,13 @@
     const congrats = "Congratulations! You're earning higher than an engineer.";
     const titleLines = wrapLines(congrats, maxW);
     const titleLineH = titleSize + (short ? 4 : 6);
-    const titleTop = Math.max(state.safe.t + (short ? 26 : 42), state.h * (short ? 0.12 : 0.16));
+    const portfolioEl = portfolioButton();
+    const portfolioBottom = portfolioEl ? portfolioEl.getBoundingClientRect().bottom : 0;
+    const titleTop = Math.max(
+      state.safe.t + (short ? 26 : 42),
+      state.h * (short ? 0.12 : 0.16),
+      short ? portfolioBottom + titleSize + 10 : 0
+    );
     titleLines.forEach((line, i) => ctx.fillText(line, state.w / 2, titleTop + i * titleLineH, maxW));
 
     const statsTop = titleTop + titleLines.length * titleLineH + (short ? 10 : 18);
@@ -2339,6 +2412,12 @@
       lastDrop: state.lastDrop,
       paused: state.paused,
       pause: pauseButton(),
+      portfolio: (() => {
+        const el = portfolioButton();
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width, h: r.height, href: el.href, target: el.target, rel: el.rel };
+      })(),
       message: state.messageT > 0 ? state.message : "",
       status: statusBox(),
       floats: state.floats.map(f => ({ x: f.x, y: f.y, text: f.text, half: f.half }))

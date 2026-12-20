@@ -16,6 +16,7 @@ Open `index.html` in a browser, or use the public URL. The canvas fills the scre
 - After the samosa fryer is bought, some customers order samosas. Tap Fry samosa or the fryer, then slide the samosa across or tap Serve. Samosa customers wait 26 seconds; ordinary chai customers wait 16 seconds
 - Tap or click falling rupees before they hit the floor
 - Tap Pause, or press P, Escape, or Space, to freeze the stall. Resume continues from the same moment
+- Tap Portfolio in the top-right corner to open Shobith's portfolio in a new tab
 - On a computer, each button shows its key: Fill chai F, Fry samosa R, Serve Enter, Foam 1, Oat milk 2, Sugar 3, Zero sugar 0, Stove 4, Chai 5, Samosa 6, Pause P. Phones and tablets keep touch controls and hide the key labels
 - A happy customer may leave a tip
 - Once in a while Narendra Modi visits, says “Namaste bhaiyo,” and tips ₹5,000
