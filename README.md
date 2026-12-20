@@ -29,4 +29,4 @@ The game is a single HTML file with embedded CSS and JavaScript. No build step a
 
 ## Win
 
-When stall earnings pass the corporate engineer's pay, the stall is yours and the tie comes off.
+When stall earnings pass the corporate engineer's pay, the end screen says "Congratulations! You're earning higher than an engineer." Tap or click Restart Game to start again from the beginning.

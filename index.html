@@ -1821,6 +1821,21 @@
     return { x: bx, y: by, w: bw, h: bh, font };
   }
 
+  function wrapLines(text, maxW) {
+    const words = text.split(" ");
+    const lines = [];
+    let line = "";
+    for (const w of words) {
+      const test = line ? line + " " + w : w;
+      if (line && ctx.measureText(test).width > maxW) {
+        lines.push(line);
+        line = w;
+      } else line = test;
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
   function wrapText(text, x, y, maxW, lh) {
     const words = text.split(" ");
     let line = "";
@@ -2104,61 +2119,77 @@
   }
 
   function drawWin() {
+    const L = state.layout;
+    const compact = !!(L && L.compact);
+    const short = !!(L && L.short);
+    const maxW = state.w - 28;
     ctx.fillStyle = "rgba(16, 8, 6, 0.62)";
     ctx.fillRect(0, 0, state.w, state.h);
     ctx.textAlign = "center";
-    ctx.fillStyle = "#ffe6b0";
-    ctx.font = "bold " + Math.min(40, Math.max(24, state.w * 0.07)) + "px Trebuchet MS, sans-serif";
-    ctx.fillText("The stall's yours.", state.w / 2, state.h * 0.28, state.w - 24);
-    ctx.fillStyle = "#ffd0b0";
-    ctx.font = "italic " + (state.layout.compact ? 18 : 20) + "px Trebuchet MS, sans-serif";
-    ctx.fillText("The tie comes off.", state.w / 2, state.h * 0.28 + 34);
-    ctx.fillStyle = "#fff";
-    ctx.font = (state.layout.compact ? 14 : 16) + "px Trebuchet MS, sans-serif";
-    ctx.fillText("You earned " + inr(state.earned) + ".", state.w / 2, state.h * 0.28 + 66, state.w - 24);
-    ctx.fillText("The corporate engineer earned " + inr(CORPORATE_PAY) + ".", state.w / 2, state.h * 0.28 + 88, state.w - 24);
-    ctx.fillText("Served " + state.served + " cups. Best combo " + state.bestCombo + ".", state.w / 2, state.h * 0.28 + 110, state.w - 24);
 
-    // engineer without tie, celebrating
-    const fake = {
-      engineer: true, x: state.w / 2, y: state.h * 0.72, bob: state.t * 6,
-      phase: "wait", patience: 1, maxPatience: 1, bubble: "", shirt: "#243656"
-    };
-    // draw a simplified celebration figure via drawPerson would add bubble; draw manually
-    ctx.save();
-    ctx.translate(state.w / 2, state.h * 0.70);
-    ctx.fillStyle = "#243656";
-    roundRect(-16, -50, 32, 40, 4);
-    ctx.fill();
-    ctx.fillStyle = "#f4f1ea";
-    ctx.fillRect(-6, -48, 12, 14);
-    ctx.fillStyle = "#e6b892";
-    ctx.beginPath();
-    ctx.arc(0, -62, 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#2a211c";
-    ctx.beginPath();
-    ctx.arc(0, -66, 12, Math.PI, 0);
-    ctx.fill();
-    // tie on the ground
-    ctx.fillStyle = "#b42318";
-    ctx.beginPath();
-    ctx.moveTo(28, -8);
-    ctx.lineTo(34, 2);
-    ctx.lineTo(28, 16);
-    ctx.lineTo(22, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    const titleSize = compact
+      ? Math.min(26, Math.max(18, state.w * 0.058))
+      : Math.min(34, Math.max(24, state.w * 0.032));
+    ctx.fillStyle = "#ffe6b0";
+    ctx.font = "bold " + titleSize + "px Trebuchet MS, sans-serif";
+    const congrats = "Congratulations! You're earning higher than an engineer.";
+    const titleLines = wrapLines(congrats, maxW);
+    const titleLineH = titleSize + (short ? 4 : 6);
+    const titleTop = Math.max(state.safe.t + (short ? 26 : 42), state.h * (short ? 0.12 : 0.16));
+    titleLines.forEach((line, i) => ctx.fillText(line, state.w / 2, titleTop + i * titleLineH, maxW));
+
+    const statsTop = titleTop + titleLines.length * titleLineH + (short ? 10 : 18);
+    const statH = compact ? 20 : 22;
+    ctx.fillStyle = "#fff";
+    ctx.font = (compact ? 14 : 16) + "px Trebuchet MS, sans-serif";
+    ctx.fillText("You earned " + inr(state.earned) + ".", state.w / 2, statsTop, maxW);
+    ctx.fillText("The corporate engineer earned " + inr(CORPORATE_PAY) + ".", state.w / 2, statsTop + statH, maxW);
+    ctx.fillText("Served " + state.served + " cups. Best combo " + state.bestCombo + ".", state.w / 2, statsTop + statH * 2, maxW);
+    const statsBottom = statsTop + statH * 2 + 8;
+
+    const btnW = Math.min(240, state.w - 40);
+    const btnH = 46;
+    const btnFloor = state.h - btnH - 16 - state.safe.b;
+    let btnY = Math.min(btnFloor, Math.max(statsBottom + (short ? 72 : 110), state.h * 0.82));
+    if (btnY < statsBottom + 12) btnY = Math.min(btnFloor, statsBottom + 12);
+
+    // engineer without tie, celebrating, parked between the stats and the button
+    if (btnY - statsBottom > 110) {
+      const figureY = clamp((statsBottom + btnY) / 2 + 20, statsBottom + 82, btnY - 24);
+      ctx.save();
+      ctx.translate(state.w / 2, figureY);
+      ctx.fillStyle = "#243656";
+      roundRect(-16, -50, 32, 40, 4);
+      ctx.fill();
+      ctx.fillStyle = "#f4f1ea";
+      ctx.fillRect(-6, -48, 12, 14);
+      ctx.fillStyle = "#e6b892";
+      ctx.beginPath();
+      ctx.arc(0, -62, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#2a211c";
+      ctx.beginPath();
+      ctx.arc(0, -66, 12, Math.PI, 0);
+      ctx.fill();
+      // tie on the ground
+      ctx.fillStyle = "#b42318";
+      ctx.beginPath();
+      ctx.moveTo(28, -8);
+      ctx.lineTo(34, 2);
+      ctx.lineTo(28, 16);
+      ctx.lineTo(22, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
     const pulse = 0.75 + Math.sin(state.t * 4) * 0.25;
-    const playY = Math.min(state.h - 64 - state.safe.b, state.h * 0.82);
     ctx.fillStyle = "rgba(47, 111, 78, " + pulse + ")";
-    roundRect(state.w / 2 - 100, playY, 200, 46, 12);
+    roundRect(state.w / 2 - btnW / 2, btnY, btnW, btnH, 12);
     ctx.fill();
     ctx.fillStyle = "#fff";
     ctx.font = "bold 18px Trebuchet MS, sans-serif";
-    ctx.fillText("Play again", state.w / 2, playY + 29);
+    ctx.fillText("Restart Game", state.w / 2, btnY + 29);
 
     // confetti
     if (Math.random() < 0.4) {
