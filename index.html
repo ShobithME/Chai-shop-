@@ -407,7 +407,7 @@
     return a.x < b.x + b.w + p && a.x + a.w > b.x - p && a.y < b.y + b.h + p && a.y + a.h > b.y - p;
   }
 
-  function floatBlocked(fx, fy, half) {
+  function floatBlocked(fx, fy, half, skip) {
     const L = state.layout;
     const label = { x: fx - half, y: fy - 16, w: half * 2, h: 22 };
     if (fy < L.hudH + 18 + ((state.workerPhase === "auto" || state.workerPhase === "cooldown") ? 30 : 0) || fy > L.ground - 8) return true;
@@ -420,7 +420,7 @@
     if (front && (front.phase === "wait" || front.phase === "enter") && rectsOverlap(label, bannerBox(front), 8)) return true;
     const stall = stallBox();
     if (rectsOverlap(label, { x: stall.left, y: stall.top, w: stall.right - stall.left, h: 58 }, 4)) return true;
-    return state.floats.some(f => Math.abs(f.x - fx) < half + (f.half || 30) + 8 && Math.abs(f.y - fy) < 24);
+    return state.floats.some(f => f !== skip && Math.abs(f.x - fx) < half + (f.half || 30) + 8 && Math.abs(f.y - fy) < 24);
   }
 
   function floatText(x, y, text, color) {
@@ -456,7 +456,7 @@
   function separateFloats() {
     for (const f of state.floats) {
       const half = f.half || 30;
-      for (let n = 0; n < 8 && floatBlocked(f.x, f.y, half); n++) f.y += 18;
+      for (let n = 0; n < 8 && floatBlocked(f.x, f.y, half, f); n++) f.y += 18;
     }
   }
 
