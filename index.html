@@ -1,0 +1,2393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Chai Shop — Your dream job to leave corporate</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: #1a0f0a;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+      font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+    }
+    canvas {
+      display: block;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="Chai Shop game"></canvas>
+  <script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const CORPORATE_PAY = 120000;
+  const SAVE_KEY = "chai-tapri-best";
+
+  const state = {
+    mode: "title",
+    w: 960,
+    h: 540,
+    dpr: 1,
+    t: 0,
+    rupees: 0,
+    earned: 0,
+    missed: 0,
+    served: 0,
+    combo: 0,
+    bestCombo: 0,
+    stove: 1,
+    chai: 1,
+    fryer: 0,
+    recipe: { foam: false, oat: false, sugar: 0 },
+    cup: null,
+    samosa: null,
+    frying: false,
+    fryT: 0,
+    customers: [],
+    coins: [],
+    particles: [],
+    floats: [],
+    spawnIn: 0.6,
+    nextId: 1,
+    engineerDue: 3,
+    modiDue: 7,
+    modiGreetingDue: false,
+    modiGreetingPlays: 0,
+    modiGreetingSkipped: 0,
+    modiGreetingInterrupted: false,
+    truckIn: 30,
+    truck: null,
+    lastDrop: 0,
+    pouring: false,
+    paused: false,
+    pourT: 0,
+    message: "",
+    messageT: 0,
+    shake: 0,
+    winT: 0,
+    pointer: { x: 0, y: 0, down: false, id: null },
+    drag: null,
+    hover: null,
+    layout: null,
+    audio: null,
+    muted: false,
+    safe: { t: 0, b: 0, l: 0, r: 0 }
+  };
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function rand(a, b) { return a + Math.random() * (b - a); }
+  function pick(arr) { return arr[(Math.random() * arr.length) | 0]; }
+  function inr(n) {
+    const s = Math.round(n).toString();
+    if (s.length <= 3) return "₹" + s;
+    const last3 = s.slice(-3);
+    let rest = s.slice(0, -3);
+    rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+    return "₹" + rest + "," + last3;
+  }
+
+  function readSafeArea() {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;visibility:hidden;padding:var(--sat) var(--sar) var(--sab) var(--sal);";
+    document.body.appendChild(probe);
+    const cs = getComputedStyle(probe);
+    state.safe = {
+      t: parseFloat(cs.paddingTop) || 0,
+      r: parseFloat(cs.paddingRight) || 0,
+      b: parseFloat(cs.paddingBottom) || 0,
+      l: parseFloat(cs.paddingLeft) || 0
+    };
+    probe.remove();
+  }
+
+  function viewportSize() {
+    const vv = window.visualViewport;
+    const w = Math.max(280, Math.round((vv && vv.width) || window.innerWidth));
+    const h = Math.max(280, Math.round((vv && vv.height) || window.innerHeight));
+    return { w, h };
+  }
+
+  function resize() {
+    readSafeArea();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const { w, h } = viewportSize();
+    state.dpr = dpr;
+    state.w = w;
+    state.h = h;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    state.layout = makeLayout(w, h);
+    if (state.cup && !state.cup.held) {
+      state.cup.x = state.layout.cupHomeX;
+      state.cup.y = state.layout.cupHomeY;
+    }
+    if (state.samosa && !state.samosa.held) {
+      state.samosa.x = state.layout.fryerX + 28 * state.layout.scale;
+      state.samosa.y = state.layout.fryerY - 10 * state.layout.scale;
+    }
+    for (const c of state.customers) c.y = state.layout.ground - 8;
+  }
+
+  function showKeyHints() {
+    try {
+      const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+      const fine = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
+      const hover = window.matchMedia && window.matchMedia("(hover: hover)").matches;
+      // Phones and tablets use a coarse touch pointer, so they keep plain labels.
+      if (coarse && !fine) return false;
+      if (navigator.maxTouchPoints > 0 && coarse) return false;
+      if (fine || hover) return true;
+      // Some desktop browsers report neither pointer kind. No touch points still means a PC.
+      return !coarse && navigator.maxTouchPoints === 0;
+    } catch (err) {
+      return navigator.maxTouchPoints === 0;
+    }
+  }
+
+  function keyLabel(text, key) {
+    return showKeyHints() ? text + " [" + key + "]" : text;
+  }
+
+  function dockHeight(compact, portrait, short) {
+    const front = frontCustomer();
+    const recipe = !!(front && front.engineer && front.phase === "wait");
+    const actionH = compact ? 40 : 36;
+    const recipeH = compact ? 36 : 32;
+    const upgradeH = compact ? 46 : 42;
+    let hgt = 8 + actionH + 6 + upgradeH + 8;
+    if (recipe) hgt += 6 + recipeH;
+    return hgt;
+  }
+
+  function makeLayout(w, h) {
+    const portrait = h > w;
+    const short = h < 520;
+    const narrow = w < 720;
+    const compact = portrait || short || narrow;
+    const scale = clamp(Math.min(w / (portrait ? 390 : 960), h / (portrait ? 780 : 540)), 0.72, compact ? 1.05 : 1.28);
+    const hudH = (portrait ? 108 : short ? 58 : 78) + state.safe.t;
+    const btnH = compact ? 46 : 42;
+    const barH = dockHeight(compact, portrait, short);
+    // Raise the stall and customers toward the header, then park the compact button dock just under the scene.
+    const minGround = hudH + (portrait ? 292 : short ? 168 : 236);
+    const maxGround = h - barH - 10 - state.safe.b;
+    const preferred = Math.round(h * (portrait ? 0.52 : short ? 0.64 : 0.62));
+    const ground = clamp(preferred, minGround, Math.max(minGround, maxGround));
+    const dockTop = Math.min(h - barH - state.safe.b, ground + 8);
+    const counterY = ground - (short ? 46 : portrait ? 70 : 88) * Math.min(scale, 1.1);
+    const stallW = portrait ? Math.min(w * 0.40, 168) : Math.min(w * 0.26, 260);
+    const stallX = 8 + state.safe.l;
+    const kettleX = stallX + stallW * 0.42;
+    const kettleY = counterY - 4;
+    const cupHomeX = stallX + stallW * 0.78;
+    const cupHomeY = counterY - 6;
+    const queueGap = portrait ? 46 : short ? 58 : 64;
+    const customerStop = w - (portrait ? 86 : short ? 128 : 150) - state.safe.r;
+    const customerEdge = w - (portrait ? 34 : short ? 42 : 32) - state.safe.r;
+    // Reach past the customer being served so the counter meets them on every screen.
+    const counterEnd = Math.min(w - 8 - state.safe.r, customerStop + 42);
+    const serveX = stallX + stallW + Math.max(36, (counterEnd - (stallX + stallW)) * 0.45);
+    const fryerX = stallX + stallW * 0.16;
+    const fryerY = counterY - 4;
+    return {
+      portrait, short, narrow, compact, scale,
+      ground, counterY, stallW, stallX, kettleX, kettleY,
+      cupHomeX, cupHomeY, serveX, customerStop, customerEdge, counterEnd, queueGap, fryerX, fryerY,
+      floorY: ground + 4,
+      hudH, btnH, barH,
+      dockTop
+    };
+  }
+
+  function syncLayout() {
+    if (!state.layout) return;
+    const next = makeLayout(state.w, state.h);
+    if (next.barH === state.layout.barH && next.ground === state.layout.ground && next.dockTop === state.layout.dockTop) return;
+    state.layout = next;
+    if (state.cup && !state.cup.held) {
+      state.cup.x = next.cupHomeX;
+      state.cup.y = next.cupHomeY;
+    }
+    if (state.samosa && !state.samosa.held) {
+      state.samosa.x = next.fryerX + 28;
+      state.samosa.y = next.fryerY - 10;
+    }
+    for (const c of state.customers) c.y = next.ground - 8;
+  }
+
+  function ensureAudio() {
+    if (state.audio || state.muted) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    state.audio = new AC();
+  }
+
+  // Spoken rendering of "Namaste bhaiyo" for the visit. This is not a recording of Narendra Modi.
+  const MODI_GREETING_SRC = "data:audio/mpeg;base64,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qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//NkxHwAAANIAAAAAKqqqqqqqqpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//NkxHwAAANIAAAAAKqqqqqqqqpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//NkxHwAAANIAAAAAKqqqqqqqqpMQU1FMy4xMDCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//NkxHwAAANIAAAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+  let modiGreetingAudio = null;
+
+  function modiStillHere() {
+    return state.customers.some(c => c.modi && c.phase !== "leave");
+  }
+
+  function greetingPlayer() {
+    if (!modiGreetingAudio) {
+      modiGreetingAudio = new Audio(MODI_GREETING_SRC);
+      modiGreetingAudio.preload = "auto";
+    }
+    return modiGreetingAudio;
+  }
+
+  function requestModiGreeting() {
+    state.modiGreetingDue = true;
+    playModiGreeting();
+  }
+
+  function playModiGreeting() {
+    if (!state.modiGreetingDue || state.muted) return;
+    if (state.paused || state.mode !== "play") return;
+    if (!modiStillHere()) {
+      state.modiGreetingDue = false;
+      state.modiGreetingInterrupted = false;
+      state.modiGreetingSkipped += 1;
+      return;
+    }
+    ensureAudio();
+    if (state.audio && state.audio.state === "suspended") state.audio.resume();
+    const audio = greetingPlayer();
+    if (!audio.paused && !audio.ended) return;
+    const start = () => {
+      state.modiGreetingDue = false;
+      state.modiGreetingInterrupted = false;
+      state.modiGreetingPlays += 1;
+    };
+    try {
+      if (!state.modiGreetingInterrupted) audio.currentTime = 0;
+      const play = audio.play();
+      if (play && play.then) play.then(start).catch(() => {});
+      else start();
+    } catch (err) {}
+  }
+
+  function holdModiGreeting() {
+    if (!modiGreetingAudio || modiGreetingAudio.paused) return;
+    modiGreetingAudio.pause();
+    state.modiGreetingInterrupted = true;
+    state.modiGreetingDue = true;
+  }
+
+  function beep(freq, dur, type, gain) {
+    if (!state.audio || state.muted) return;
+    const t0 = state.audio.currentTime;
+    const o = state.audio.createOscillator();
+    const g = state.audio.createGain();
+    o.type = type || "sine";
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(gain || 0.05, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(state.audio.destination);
+    o.start(t0); o.stop(t0 + dur);
+  }
+
+  function say(text, time) {
+    state.message = text;
+    state.messageT = time || 2.2;
+  }
+
+  function statusBox() {
+    if (!(state.messageT > 0 && state.mode === "play" && state.layout)) return null;
+    const L = state.layout;
+    ctx.font = "bold " + (L.compact ? 13 : 14) + "px Trebuchet MS, sans-serif";
+    const tw = Math.min(state.w - 20, ctx.measureText(state.message).width + 24);
+    const my = L.hudH + 8;
+    const width = Math.min(tw, state.w - 20);
+    const x = (state.w - width) / 2;
+    return { x, y: my, w: width, h: 28 };
+  }
+
+  function rectsOverlap(a, b, pad) {
+    const p = pad || 0;
+    return a.x < b.x + b.w + p && a.x + a.w > b.x - p && a.y < b.y + b.h + p && a.y + a.h > b.y - p;
+  }
+
+  function floatBlocked(fx, fy, half) {
+    const L = state.layout;
+    const label = { x: fx - half, y: fy - 16, w: half * 2, h: 22 };
+    if (fy < L.hudH + 18 || fy > L.ground - 8) return true;
+    if (L.dockTop && fy > L.dockTop - 10) return true;
+    const status = statusBox();
+    if (status && rectsOverlap(label, status, 10)) return true;
+    const pause = pauseButton();
+    if (pause && rectsOverlap(label, pause, 8)) return true;
+    const front = frontCustomer();
+    if (front && (front.phase === "wait" || front.phase === "enter") && rectsOverlap(label, bannerBox(front), 8)) return true;
+    const stall = stallBox();
+    if (rectsOverlap(label, { x: stall.left, y: stall.top, w: stall.right - stall.left, h: 58 }, 4)) return true;
+    return state.floats.some(f => Math.abs(f.x - fx) < half + (f.half || 30) + 8 && Math.abs(f.y - fy) < 24);
+  }
+
+  function floatText(x, y, text, color) {
+    const label = String(text);
+    const L = state.layout;
+    ctx.font = "bold 15px Trebuchet MS, sans-serif";
+    const half = Math.max(30, ctx.measureText(label).width / 2 + 8);
+    const front = frontCustomer();
+    const banner = front && (front.phase === "wait" || front.phase === "enter") ? bannerBox(front) : null;
+    // Park money labels in open space, then step away from buttons, banners, and other labels.
+    let fx = clamp(banner ? banner.x + banner.w / 2 : (front ? front.x : x), half + 8, state.w - half - 8);
+    let fy = banner ? banner.y + banner.h + 28 : Math.max(L.hudH + 48, y);
+    const status = statusBox();
+    if (L.portrait) {
+      fx = clamp(state.w * 0.5, half + 8, state.w - half - 8);
+      fy = status ? status.y + status.h + 28 : (banner ? banner.y + banner.h + 30 : L.hudH + 56);
+      if (banner && fy < banner.y + banner.h + 24) fy = banner.y + banner.h + 28;
+    } else if (banner) {
+      fx = clamp(banner.x - half - 16, half + 8, state.w - half - 8);
+      fy = banner.y + 8;
+    }
+    for (let n = 0; n < 18; n++) {
+      if (!floatBlocked(fx, fy, half)) break;
+      fy += 26;
+      if (fy > L.ground - 24) {
+        fy = L.hudH + 48;
+        fx = clamp(fx - 54, half + 8, state.w - half - 8);
+      }
+    }
+    state.floats.push({ x: fx, y: fy, text: label, color: color || "#ffe08a", life: 1.6, vy: -10, half });
+  }
+
+  function separateFloats() {
+    for (const f of state.floats) {
+      const half = f.half || 30;
+      for (let n = 0; n < 8 && floatBlocked(f.x, f.y, half); n++) f.y += 18;
+    }
+  }
+
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      state.particles.push({
+        x, y,
+        vx: rand(-80, 80),
+        vy: rand(-140, -20),
+        life: rand(0.4, 0.9),
+        color,
+        r: rand(2, 4.5)
+      });
+    }
+  }
+
+  function steam(x, y) {
+    state.particles.push({
+      x: x + rand(-6, 6),
+      y,
+      vx: rand(-10, 10),
+      vy: rand(-40, -18),
+      life: rand(0.6, 1.2),
+      color: "rgba(255,255,255,0.55)",
+      r: rand(3, 7),
+      steam: true
+    });
+  }
+
+  function cupPay() {
+    const base = [0, 1800, 2800, 4200][state.chai];
+    return base;
+  }
+
+  function pourTime() {
+    return [0, 1.35, 0.95, 0.62][state.stove];
+  }
+
+  function upgradeCost(kind) {
+    if (kind === "stove") return state.stove >= 3 ? null : [0, 4500, 11000][state.stove];
+    if (kind === "chai") return state.chai >= 3 ? null : [0, 6000, 14000][state.chai];
+    if (kind === "fryer") return state.fryer >= 2 ? null : [9000, 18000][state.fryer];
+    return null;
+  }
+
+  function resetRecipe() {
+    state.recipe = { foam: false, oat: false, sugar: 0 };
+  }
+
+  function makeCup() {
+    const L = state.layout;
+    state.cup = {
+      x: L.cupHomeX,
+      y: L.cupHomeY,
+      fill: 0,
+      ready: false,
+      foam: state.recipe.foam,
+      oat: state.recipe.oat,
+      sugar: state.recipe.sugar,
+      held: false
+    };
+  }
+
+  function samosaPay() {
+    return state.fryer >= 2 ? 1500 : 900;
+  }
+
+  function fryTime() {
+    return state.fryer >= 2 ? 1.0 : 1.6;
+  }
+
+  function makeSamosa() {
+    if (!state.fryer || state.samosa) return;
+    const L = state.layout;
+    state.samosa = { x: L.fryerX + 28, y: L.fryerY - 10, held: false, ready: true };
+  }
+
+  function tryFry() {
+    if (state.mode !== "play" || !state.fryer || state.frying) return;
+    if (state.samosa && state.samosa.ready) {
+      say("Samosa is ready. Slide it across.");
+      return;
+    }
+    state.frying = true;
+    state.fryT = 0;
+    say("Frying a samosa.");
+    beep(300, 0.08, "sawtooth", 0.03);
+  }
+
+  function finishFry() {
+    state.frying = false;
+    state.fryT = 0;
+    makeSamosa();
+    say("Samosa is ready. Slide it across.");
+    beep(700, 0.1, "triangle", 0.04);
+  }
+
+  function orderText(c) {
+    if (c.modi) return "Cutting chai";
+    if (c.wantsSamosa) return pick(["Samosa", "Garam samosa", "Ek samosa"]);
+    if (!c.engineer) return pick(["Ek cutting", "Kadak chai", "Regular chai", "Garam chai"]);
+    const bits = [];
+    if (c.order.foam) bits.push("extra foam");
+    if (c.order.oat) bits.push("oat milk");
+    if (c.order.sugar) bits.push(c.order.sugar === 1 ? "one sugar" : c.order.sugar === 2 ? "two sugars" : "three sugars");
+    if (!bits.length) bits.push("plain chai, no sugar");
+    return bits.join(", ");
+  }
+
+  function engineerOrder() {
+    // Signature complicated order, with light variation so matching still matters.
+    const roll = Math.random();
+    if (roll < 0.55) return { foam: true, oat: true, sugar: 3 };
+    if (roll < 0.75) return { foam: true, oat: true, sugar: 2 };
+    if (roll < 0.9) return { foam: true, oat: false, sugar: 3 };
+    return { foam: false, oat: true, sugar: 3 };
+  }
+
+  function spawnCustomer() {
+    const L = state.layout;
+    const engineer = state.served >= 2 && state.engineerDue <= 0 && !state.customers.some(c => c.engineer && c.phase !== "leave");
+    const modiHere = state.customers.some(c => c.modi && c.phase !== "leave");
+    // Narendra Modi visits only once in a while, after the stall has served a few customers.
+    const modi = !engineer && !modiHere && state.served >= 5 && state.modiDue <= 0;
+    // Samosa orders start once the fryer is hot. Those customers wait longer than chai orders.
+    const wantsSamosa = !engineer && !modi && state.fryer > 0 && Math.random() < 0.36;
+    const wait = engineer ? 22 : modi ? 24 : wantsSamosa ? 26 : 16;
+    const c = {
+      id: state.nextId++,
+      engineer,
+      modi,
+      wantsSamosa,
+      x: state.w + 70,
+      y: L.ground - 8,
+      targetX: Math.min(L.customerEdge, L.customerStop + state.customers.filter(p => p.phase !== "leave").length * L.queueGap),
+      phase: "enter",
+      patience: wait,
+      maxPatience: wait,
+      order: engineer ? engineerOrder() : { foam: false, oat: false, sugar: 0 },
+      hue: engineer ? 210 : modi ? 32 : pick([18, 28, 145, 200, 330, 12, 42]),
+      shirt: engineer ? "#1e2a4a" : modi ? "#e07a2f" : pick(["#c45c26", "#2f6f4e", "#b23a48", "#3d5a80", "#8a5a2b", "#6b4c7a"]),
+      paid: false,
+      bob: rand(0, Math.PI * 2)
+    };
+    c.bubble = orderText(c);
+    state.customers.push(c);
+    if (engineer) state.engineerDue = 4;
+    else state.engineerDue -= 1;
+    if (modi) {
+      state.modiDue = 11;
+      say("Narendra Modi arrived.");
+      requestModiGreeting();
+    } else if (!engineer) {
+      state.modiDue -= 1;
+    }
+  }
+
+  function frontCustomer() {
+    return state.customers.find(c => c.phase === "wait" || c.phase === "enter");
+  }
+
+  function isFrontCustomer(c) {
+    const front = frontCustomer();
+    return !!(front && c && front.id === c.id);
+  }
+
+  function waitEmoji(c) {
+    const pct = c.patience / c.maxPatience;
+    if (pct < 0.35) return "😠";
+    if (pct < 0.7) return "😒";
+    return "😊";
+  }
+
+  function recipeMatches(c) {
+    if (!c || !c.engineer) return true;
+    return state.recipe.foam === c.order.foam &&
+      state.recipe.oat === c.order.oat &&
+      state.recipe.sugar === c.order.sugar;
+  }
+
+  function startGame() {
+    state.mode = "play";
+    state.rupees = 0;
+    state.earned = 0;
+    state.missed = 0;
+    state.served = 0;
+    state.combo = 0;
+    state.bestCombo = 0;
+    state.stove = 1;
+    state.chai = 1;
+    state.fryer = 0;
+    state.customers = [];
+    state.coins = [];
+    state.particles = [];
+    state.floats = [];
+    state.spawnIn = 0.4;
+    state.engineerDue = 3;
+    state.modiDue = 7;
+    state.modiGreetingDue = false;
+    state.modiGreetingInterrupted = false;
+    if (modiGreetingAudio) {
+      modiGreetingAudio.pause();
+      modiGreetingAudio.currentTime = 0;
+    }
+    state.truckIn = 30;
+    state.truck = null;
+    state.lastDrop = 0;
+    state.pouring = false;
+    state.paused = false;
+    state.pourT = 0;
+    state.winT = 0;
+    state.samosa = null;
+    state.frying = false;
+    state.fryT = 0;
+    resetRecipe();
+    makeCup();
+    say("Tap Fill chai or the kettle. Slide the cup. Catch the rupees.", 3.2);
+    syncLayout();
+    beep(420, 0.08, "triangle", 0.04);
+  }
+
+  function buy(kind) {
+    const cost = upgradeCost(kind);
+    if (cost == null) { say("Already maxed."); return; }
+    if (state.rupees < cost) { say("Need " + inr(cost) + " for that."); beep(160, 0.1, "square", 0.03); return; }
+    state.rupees -= cost;
+    if (kind === "stove") state.stove += 1;
+    if (kind === "chai") state.chai += 1;
+    if (kind === "fryer") {
+      state.fryer += 1;
+    }
+    say(kind === "stove" ? "Bigger stove. Faster pour." : kind === "chai" ? "Better chai. Bigger tips." : "Samosa fryer is hot. Fry samosas for orders.");
+    beep(660, 0.12, "triangle", 0.05);
+    burst(state.w * 0.5, state.layout.hudH + 20, "#ffd166", 12);
+  }
+
+  function tryPour() {
+    if (state.mode !== "play" || state.pouring) return;
+    if (!state.cup || state.cup.ready || state.cup.held) return;
+    state.pouring = true;
+    state.pourT = 0;
+    state.cup.foam = state.recipe.foam;
+    state.cup.oat = state.recipe.oat;
+    state.cup.sugar = state.recipe.sugar;
+    beep(520, 0.08, "sine", 0.04);
+  }
+
+  function finishPour() {
+    state.pouring = false;
+    if (!state.cup) return;
+    state.cup.fill = 1;
+    state.cup.ready = true;
+    say("Slide the cup across the counter.");
+    beep(740, 0.1, "triangle", 0.04);
+  }
+
+  function serveCup(customer) {
+    if (!state.cup || !state.cup.ready || !customer) return false;
+    if (customer.wantsSamosa) {
+      say("They ordered a samosa.");
+      beep(180, 0.08, "square", 0.03);
+      return false;
+    }
+    let orderOk = true;
+    if (customer.engineer) {
+      orderOk = state.cup.foam === customer.order.foam &&
+        state.cup.oat === customer.order.oat &&
+        state.cup.sugar === customer.order.sugar;
+      customer.reaction = orderOk ? "😊" : "😠";
+    } else {
+      const mood = customer.patience / customer.maxPatience;
+      customer.reaction = mood >= 0.7 ? "😊" : mood >= 0.35 ? "😒" : "😠";
+    }
+    let pay = cupPay();
+    if (customer.engineer) pay = Math.round(pay * (orderOk ? 2.15 : 0.7));
+    state.combo += 1;
+    state.bestCombo = Math.max(state.bestCombo, state.combo);
+    if (state.combo >= 3) pay = Math.round(pay * (1 + Math.min(0.4, state.combo * 0.04)));
+    customer.phase = "leave";
+    customer.paid = true;
+    customer.pay = pay;
+    state.served += 1;
+    tossPayment(customer, pay);
+    state.cup = null;
+    resetRecipe();
+    makeCup();
+    if (customer.engineer) {
+      say(orderOk ? "Right order. Catch the payment!" : "Wrong order. Catch what he pays.");
+      if (!orderOk) state.shake = 0.2;
+    } else {
+      say("Served. Catch the rupees!");
+    }
+    // Happy customers can add a tip. Angry or annoyed customers do not.
+    if (customer.modi) modiTip(customer);
+    else if (customer.reaction === "😊") maybeTip(customer);
+    beep(orderOk ? 480 : 180, 0.08, orderOk ? "triangle" : "square", 0.05);
+    return true;
+  }
+
+  function serveSamosa(customer) {
+    if (!state.samosa || !state.samosa.ready || !customer) return false;
+    if (!customer.wantsSamosa) {
+      say("They ordered chai.");
+      beep(180, 0.08, "square", 0.03);
+      return false;
+    }
+    const mood = customer.patience / customer.maxPatience;
+    customer.reaction = mood >= 0.7 ? "😊" : mood >= 0.35 ? "😒" : "😠";
+    let pay = samosaPay();
+    state.combo += 1;
+    state.bestCombo = Math.max(state.bestCombo, state.combo);
+    if (state.combo >= 3) pay = Math.round(pay * (1 + Math.min(0.4, state.combo * 0.04)));
+    customer.phase = "leave";
+    customer.paid = true;
+    customer.pay = pay;
+    state.served += 1;
+    tossPayment(customer, pay);
+    state.samosa = null;
+    say("Samosa served. Catch the rupees!");
+    if (customer.reaction === "😊") maybeTip(customer);
+    beep(520, 0.08, "triangle", 0.05);
+    return true;
+  }
+
+  function tossPayment(customer, amount) {
+    const L = state.layout;
+    const pieces = amount >= 4000 ? 5 : amount >= 2500 ? 4 : 3;
+    const each = Math.round(amount / pieces);
+    let left = amount;
+    for (let i = 0; i < pieces; i++) {
+      const value = i === pieces - 1 ? left : each;
+      left -= value;
+      state.coins.push({
+        x: clamp(customer.x - 36 - i * 16, 24, state.w - 24),
+        y: customer.y - 86 - (i % 2) * 12,
+        vx: rand(-36, 18),
+        vy: rand(-280, -170),
+        r: 13,
+        value,
+        spin: rand(0, Math.PI * 2),
+        caught: false,
+        grounded: false,
+        floorT: 0
+      });
+    }
+    burst(customer.x, customer.y - 60, "#f4d35e", 8);
+  }
+
+  function catchCoin(coin) {
+    if (coin.caught) return;
+    coin.caught = true;
+    state.rupees += coin.value;
+    state.earned += coin.value;
+    floatText(coin.x, coin.y, "+" + inr(coin.value), "#9dffb0");
+    beep(880 + Math.random() * 120, 0.07, "square", 0.03);
+    burst(coin.x, coin.y, "#ffe08a", 6);
+    checkWin();
+  }
+
+  function creditMoney(amount) {
+    const add = Math.max(0, Math.round(amount));
+    state.rupees += add;
+    state.earned += add;
+    checkWin();
+    return add;
+  }
+
+  function stallLevel() {
+    const earned = state.earned;
+    if (earned >= 100000) return 4;
+    if (earned >= 70000) return 3;
+    if (earned >= 40000) return 2;
+    if (earned >= 15000) return 1;
+    return 0;
+  }
+
+  function reservedTop() {
+    const L = state.layout;
+    let top = L.hudH + 10;
+    if (state.mode === "play" && state.messageT > 0) top += 36;
+    // Portrait order text sits under the header, so the stall stops below it.
+    if (L.portrait) top += 58;
+    return top;
+  }
+
+  function stallBox() {
+    const L = state.layout;
+    const level = stallLevel();
+    const floorH = L.short ? 18 : (L.portrait ? 26 : 30);
+    const baseRoof = L.counterY - 78;
+    const signH = 54;
+    const room = Math.max(0, baseRoof - signH - reservedTop() - 8);
+    const extra = Math.min(level * floorH, room);
+    const roof = baseRoof - extra;
+    return {
+      level,
+      extra,
+      roof,
+      left: L.stallX - 8,
+      right: L.stallX + L.stallW + 12,
+      top: roof - signH,
+      bottom: L.ground,
+      workers: Math.min(4, 1 + level)
+    };
+  }
+
+  // Drops are ₹100 apart so ₹10,000 can stay rarer than every other amount.
+  // ₹10,000 is exactly 1 in 1,000. The other 999/1000 fall on ₹100–₹9,900,
+  // and each higher step is less likely than the one below it.
+  const TRUCK_AMOUNTS = [];
+  const TRUCK_WEIGHTS = [];
+  for (let amount = 100; amount <= 9900; amount += 100) {
+    TRUCK_AMOUNTS.push(amount);
+    TRUCK_WEIGHTS.push(Math.exp(-(TRUCK_AMOUNTS.length - 1) / 31));
+  }
+  const TRUCK_WEIGHT_SUM = TRUCK_WEIGHTS.reduce((sum, w) => sum + w, 0);
+
+  function truckDropAmount() {
+    if (Math.random() < 1 / 1000) return 10000;
+    let roll = Math.random() * TRUCK_WEIGHT_SUM;
+    for (let i = 0; i < TRUCK_AMOUNTS.length; i++) {
+      roll -= TRUCK_WEIGHTS[i];
+      if (roll <= 0) return TRUCK_AMOUNTS[i];
+    }
+    return TRUCK_AMOUNTS[TRUCK_AMOUNTS.length - 1];
+  }
+
+  function maybeTip(customer) {
+    if (!customer || customer.tipped || customer.reaction !== "😊") return 0;
+    // A happy customer can tip, but does not tip every time.
+    if (Math.random() > 0.7) return 0;
+    customer.tipped = true;
+    const tip = 100 + ((Math.random() * 5) | 0) * 50;
+    const added = creditMoney(tip);
+    floatText(customer.x, customer.y - 120, "tip +" + inr(added), "#ffe08a");
+    say("Happy customer tip " + inr(added) + ".");
+    beep(760, 0.08, "triangle", 0.04);
+    return added;
+  }
+
+  function modiTip(customer) {
+    if (!customer || !customer.modi || customer.tipped) return 0;
+    customer.tipped = true;
+    const added = creditMoney(5000);
+    floatText(customer.x, customer.y - 120, "tip +" + inr(added), "#ffe08a");
+    say("Narendra Modi tipped " + inr(added) + ".");
+    beep(820, 0.12, "triangle", 0.05);
+    return added;
+  }
+
+  function spawnTruck() {
+    const L = state.layout;
+    const amount = truckDropAmount();
+    state.lastDrop = amount;
+    state.truck = {
+      x: -90,
+      y: L.ground - 6,
+      stopX: L.stallX + 10,
+      phase: "arrive",
+      amount,
+      dropped: false,
+      bagT: 0
+    };
+  }
+
+  function updateTruck(dt) {
+    if (state.mode !== "play") return;
+    if (!state.truck) {
+      state.truckIn -= dt;
+      if (state.truckIn <= 0) {
+        spawnTruck();
+        state.truckIn = 30;
+      }
+      return;
+    }
+    const truck = state.truck;
+    const L = state.layout;
+    truck.y = L.ground - 6;
+    if (truck.phase === "arrive") {
+      truck.x += 150 * dt;
+      if (truck.x >= truck.stopX) {
+        truck.x = truck.stopX;
+        truck.phase = "drop";
+        truck.bagT = 0;
+      }
+    } else if (truck.phase === "drop") {
+      truck.bagT += dt;
+      if (!truck.dropped && truck.bagT > 0.35) {
+        truck.dropped = true;
+        const added = creditMoney(Math.min(10000, truck.amount));
+        truck.amount = added;
+        floatText(state.w * 0.5, L.hudH + 70, "bonus +" + inr(added), "#ffe08a");
+        say("Bonus " + inr(added) + ".");
+        beep(640, 0.1, "triangle", 0.05);
+      }
+      if (truck.bagT > 1.3) truck.phase = "leave";
+    } else {
+      truck.x -= 170 * dt;
+      if (truck.x < -120) state.truck = null;
+    }
+  }
+
+  function checkWin() {
+    if (state.mode === "play" && state.earned > CORPORATE_PAY) {
+      state.mode = "win";
+      state.winT = 0;
+      try {
+        const best = Number(localStorage.getItem(SAVE_KEY) || 0);
+        if (state.earned > best) localStorage.setItem(SAVE_KEY, String(state.earned));
+      } catch (e) {}
+      beep(523, 0.12, "triangle", 0.05);
+      setTimeout(() => beep(659, 0.12, "triangle", 0.05), 120);
+      setTimeout(() => beep(784, 0.2, "triangle", 0.06), 240);
+    }
+  }
+
+  function hit(x, y, rx, ry, rw, rh) {
+    return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+  }
+
+  function dist(ax, ay, bx, by) {
+    const dx = ax - bx, dy = ay - by;
+    return Math.hypot(dx, dy);
+  }
+
+  function placeRow(items, y, h) {
+    const margin = 8;
+    const gap = 6;
+    const left = margin + state.safe.l;
+    const right = state.w - margin - state.safe.r;
+    const n = items.length;
+    const bw = n ? (right - left - gap * (n - 1)) / n : 0;
+    return items.map((item, i) => Object.assign({}, item, {
+      x: left + i * (bw + gap),
+      y,
+      w: bw,
+      h
+    }));
+  }
+
+  function actionButtons() {
+    if (!state.layout || state.mode !== "play") return [];
+    const L = state.layout;
+    const h = L.compact ? 40 : 36;
+    const y = L.dockTop + 8;
+    const ready = !!(state.samosa && state.samosa.ready);
+    const fryLabel = state.frying ? "Frying…" : ready ? "Samosa ready" : "Fry samosa";
+    const items = [
+      { id: "fill", label: keyLabel("Fill chai", "F"), key: "F", on: !!(state.cup && state.cup.ready) }
+    ];
+    if (state.fryer) items.push({ id: "fry", label: keyLabel(fryLabel, "R"), key: "R", on: ready });
+    items.push({ id: "serve", label: keyLabel("Serve", "Enter"), key: "Enter", on: !!((state.cup && state.cup.ready) || (state.samosa && state.samosa.ready)) });
+    items.push({ id: "pause", label: keyLabel(state.paused ? "Resume" : "Pause", "P"), key: "P", on: state.paused });
+    return placeRow(items, y, h);
+  }
+
+  function pauseButton() {
+    return actionButtons().find(b => b.id === "pause") || null;
+  }
+
+  function togglePause() {
+    if (state.mode !== "play") return;
+    state.paused = !state.paused;
+    state.pointer.down = false;
+    state.drag = null;
+    if (state.cup) state.cup.held = false;
+    if (state.samosa) state.samosa.held = false;
+    if (state.paused) holdModiGreeting();
+    else playModiGreeting();
+    say(state.paused ? "Paused. Tap Resume to continue." : "Back to the stall.", 1.6);
+  }
+
+  function uiButtons() {
+    if (!state.layout || state.mode !== "play") return [];
+    const L = state.layout;
+    const h = L.compact ? 46 : 42;
+    const actionH = L.compact ? 40 : 36;
+    const recipeH = L.compact ? 36 : 32;
+    const front = frontCustomer();
+    const recipe = !!(front && front.engineer && front.phase === "wait");
+    const y = L.dockTop + 8 + actionH + 6 + (recipe ? recipeH + 6 : 0);
+    const stoveLabel = state.stove >= 3 ? "Stove MAX" : "Stove";
+    const chaiLabel = state.chai >= 3 ? "Chai MAX" : "Chai";
+    const fryerLabel = state.fryer >= 2 ? "Samosa MAX" : "Samosa";
+    return placeRow([
+      { id: "stove", label: keyLabel(stoveLabel, "4"), key: "4", sub: upgradeCost("stove") == null ? "Ready" : inr(upgradeCost("stove")) },
+      { id: "chai", label: keyLabel(chaiLabel, "5"), key: "5", sub: upgradeCost("chai") == null ? "Ready" : inr(upgradeCost("chai")) },
+      { id: "fryer", label: keyLabel(fryerLabel, "6"), key: "6", sub: upgradeCost("fryer") == null ? "Ready" : inr(upgradeCost("fryer")) }
+    ], y, h);
+  }
+
+  function recipeButtons() {
+    const L = state.layout;
+    const front = frontCustomer();
+    if (!L || !front || !front.engineer || front.phase !== "wait" || state.mode !== "play") return [];
+    const h = L.compact ? 36 : 32;
+    const actionH = L.compact ? 40 : 36;
+    const y = L.dockTop + 8 + actionH + 6;
+    const sugarLabel = state.recipe.sugar ? "Sugar " + state.recipe.sugar : "Sugar";
+    return placeRow([
+      { id: "foam", label: keyLabel(state.recipe.foam ? "Foam ON" : "Foam", "1"), key: "1", on: state.recipe.foam },
+      { id: "oat", label: keyLabel(state.recipe.oat ? "Oat ON" : "Oat milk", "2"), key: "2", on: state.recipe.oat },
+      { id: "sugar", label: keyLabel(sugarLabel, "3"), key: "3", on: state.recipe.sugar > 0 },
+      { id: "sugar0", label: keyLabel("Zero sugar", "0"), key: "0", on: state.recipe.sugar === 0 }
+    ], y, h);
+  }
+
+  function samosaButtons() {
+    return actionButtons().filter(b => b.id === "fry");
+  }
+
+  function allButtons() {
+    return actionButtons().concat(recipeButtons(), uiButtons());
+  }
+
+  function serveReady() {
+    if (state.mode !== "play" || state.paused) return;
+    const front = state.customers.find(c => c.phase === "wait");
+    if (!front) { say("No one is waiting yet."); return; }
+    if (front.wantsSamosa) {
+      if (state.samosa && state.samosa.ready) serveSamosa(front);
+      else say("Fry a samosa first.");
+      return;
+    }
+    if (state.cup && state.cup.ready) serveCup(front);
+    else say("Fill the chai first.");
+  }
+
+  function runAction(id) {
+    if (id === "pause") { togglePause(); return; }
+    if (state.mode !== "play" || state.paused) return;
+    if (id === "fill") { tryPour(); return; }
+    if (id === "fry") { tryFry(); return; }
+    if (id === "serve") { serveReady(); return; }
+    if (id === "stove" || id === "chai" || id === "fryer") { buy(id); return; }
+    if (id === "foam") { state.recipe.foam = !state.recipe.foam; beep(500, 0.05, "sine", 0.03); return; }
+    if (id === "oat") { state.recipe.oat = !state.recipe.oat; beep(500, 0.05, "sine", 0.03); return; }
+    if (id === "sugar") { state.recipe.sugar = Math.min(3, state.recipe.sugar + 1); beep(500, 0.05, "sine", 0.03); return; }
+    if (id === "sugar0") { state.recipe.sugar = 0; beep(500, 0.05, "sine", 0.03); }
+  }
+
+  function recipePanel() {
+    const buttons = recipeButtons().concat(samosaButtons());
+    if (!buttons.length) return null;
+    const left = Math.min(...buttons.map(b => b.x));
+    const top = Math.min(...buttons.map(b => b.y));
+    const right = Math.max(...buttons.map(b => b.x + b.w));
+    const bottom = Math.max(...buttons.map(b => b.y + b.h));
+    return { left, top, right, bottom };
+  }
+
+  function pointerPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (state.w / r.width),
+      y: (e.clientY - r.top) * (state.h / r.height)
+    };
+  }
+
+  function onDown(e) {
+    e.preventDefault();
+    if (state.pointer.down && state.pointer.id != null && e.pointerId !== state.pointer.id) return;
+    ensureAudio();
+    if (state.audio && state.audio.state === "suspended") state.audio.resume();
+    playModiGreeting();
+    const p = pointerPos(e);
+    state.pointer.x = p.x;
+    state.pointer.y = p.y;
+    state.pointer.down = true;
+    state.pointer.id = e.pointerId;
+    if (canvas.setPointerCapture && e.pointerId != null) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+
+    if (state.mode === "title") { startGame(); return; }
+    if (state.mode === "win") { startGame(); return; }
+
+    const pause = pauseButton();
+    if (pause && hit(p.x, p.y, pause.x, pause.y, pause.w, pause.h)) {
+      togglePause();
+      return;
+    }
+    if (state.paused) return;
+
+    const L = state.layout;
+    const catchPad = (L.compact ? 22 : 16) * Math.max(1, L.scale);
+    // Catch coins first — they are the urgent tap.
+    for (let i = state.coins.length - 1; i >= 0; i--) {
+      const c = state.coins[i];
+      if (!c.caught && dist(p.x, p.y, c.x, c.y) <= c.r * L.scale + catchPad) {
+        catchCoin(c);
+        return;
+      }
+    }
+
+    for (const b of actionButtons().concat(recipeButtons(), uiButtons())) {
+      if (b.id === "pause") continue;
+      if (hit(p.x, p.y, b.x, b.y, b.w, b.h)) { runAction(b.id); return; }
+    }
+
+    if (state.cup && state.cup.ready && dist(p.x, p.y, state.cup.x, state.cup.y) < 42 * L.scale) {
+      state.cup.held = true;
+      state.drag = "cup";
+      return;
+    }
+    if (state.samosa && state.samosa.ready && dist(p.x, p.y, state.samosa.x, state.samosa.y) < 34 * L.scale) {
+      state.samosa.held = true;
+      state.drag = "samosa";
+      return;
+    }
+
+    const onFryer = state.fryer && hit(p.x, p.y, L.fryerX - 10, L.fryerY - 26, 48, 38);
+    const onKettle = dist(p.x, p.y, L.kettleX, L.kettleY - 18) < 52 * L.scale || hit(p.x, p.y, L.stallX, L.counterY - 100, L.stallW * 0.78, 110);
+    // The fryer sits beside the kettle, so a tap goes to whichever one is closer.
+    if (onFryer && (!onKettle || Math.abs(p.x - (L.fryerX + 12)) <= Math.abs(p.x - L.kettleX))) {
+      tryFry();
+      return;
+    }
+
+    // Kettle / stove pour target
+    if (onKettle) {
+      tryPour();
+    }
+  }
+
+  function onMove(e) {
+    e.preventDefault();
+    if (state.pointer.id != null && e.pointerId !== state.pointer.id) return;
+    const p = pointerPos(e);
+    state.pointer.x = p.x;
+    state.pointer.y = p.y;
+    if (!state.pointer.down) return;
+    const L = state.layout;
+    if (state.drag === "cup" && state.cup) {
+      state.cup.x = clamp(p.x, 16, state.w - 16);
+      state.cup.y = clamp(p.y, L.hudH + 20, L.counterY + 10);
+    }
+    if (state.drag === "samosa" && state.samosa) {
+      state.samosa.x = clamp(p.x, 16, state.w - 16);
+      state.samosa.y = clamp(p.y, L.hudH + 20, L.counterY + 10);
+    }
+    // Dragging across a falling coin also catches it, which helps on touch screens.
+    if (!state.drag) {
+      const catchPad = (L.compact ? 18 : 12) * Math.max(1, L.scale);
+      for (const c of state.coins) {
+        if (!c.caught && dist(p.x, p.y, c.x, c.y) <= c.r * L.scale + catchPad) catchCoin(c);
+      }
+    }
+  }
+
+  function onUp(e) {
+    e.preventDefault();
+    if (state.pointer.id != null && e.pointerId != null && e.pointerId !== state.pointer.id) return;
+    const p = pointerPos(e);
+    state.pointer.down = false;
+    state.pointer.id = null;
+    const L = state.layout;
+    if (state.drag === "cup" && state.cup) {
+      state.cup.held = false;
+      const front = state.customers.find(c => c.phase === "wait");
+      const nearServe = state.cup.x >= L.serveX - 28;
+      if (front && nearServe && (Math.abs(state.cup.x - front.x) < 110 || state.cup.x > L.serveX)) {
+        if (!serveCup(front) && state.cup) {
+          state.cup.x = L.cupHomeX;
+          state.cup.y = L.cupHomeY;
+        }
+      } else {
+        state.cup.x = L.cupHomeX;
+        state.cup.y = L.cupHomeY;
+      }
+    }
+    if (state.drag === "samosa" && state.samosa) {
+      state.samosa.held = false;
+      const front = state.customers.find(c => c.phase === "wait");
+      const nearServe = state.samosa.x >= L.serveX - 28;
+      if (front && nearServe && (Math.abs(state.samosa.x - front.x) < 110 || state.samosa.x > L.serveX)) {
+        if (!serveSamosa(front) && state.samosa) {
+          state.samosa.x = L.fryerX + 28;
+          state.samosa.y = L.fryerY - 10;
+        }
+      } else {
+        state.samosa.x = L.fryerX + 28;
+        state.samosa.y = L.fryerY - 10;
+      }
+    }
+    state.drag = null;
+  }
+
+  function onKey(e) {
+    if (e.repeat) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key;
+    const lower = key.length === 1 ? key.toLowerCase() : key;
+    if (lower === "p" || key === "Escape" || key === " ") {
+      if (state.mode !== "play") return;
+      e.preventDefault();
+      togglePause();
+      return;
+    }
+    if (state.mode !== "play" || state.paused) return;
+    const map = { f: "fill", r: "fry", Enter: "serve", "1": "foam", "2": "oat", "3": "sugar", "0": "sugar0", "4": "stove", "5": "chai", "6": "fryer" };
+    const action = map[key] || map[lower];
+    if (!action) return;
+    e.preventDefault();
+    runAction(action);
+  }
+  window.addEventListener("keydown", onKey);
+
+  function blockGesture(e) { e.preventDefault(); }
+  canvas.addEventListener("pointerdown", onDown, { passive: false });
+  canvas.addEventListener("pointermove", onMove, { passive: false });
+  canvas.addEventListener("pointerup", onUp, { passive: false });
+  canvas.addEventListener("pointercancel", onUp, { passive: false });
+  canvas.addEventListener("touchstart", blockGesture, { passive: false });
+  canvas.addEventListener("touchmove", blockGesture, { passive: false });
+  document.addEventListener("touchmove", blockGesture, { passive: false });
+  document.addEventListener("gesturestart", blockGesture, { passive: false });
+  document.addEventListener("gesturechange", blockGesture, { passive: false });
+  document.addEventListener("dblclick", blockGesture, { passive: false });
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", () => setTimeout(resize, 80));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", resize);
+    window.visualViewport.addEventListener("scroll", resize);
+  }
+
+  function update(dt) {
+    if (state.paused && state.mode === "play") return;
+    state.t += dt;
+    if (state.messageT > 0) state.messageT -= dt;
+    if (state.shake > 0) state.shake -= dt;
+    if (state.mode === "win") state.winT += dt;
+
+    for (const p of state.particles) {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.steam) p.vy -= 8 * dt;
+      else p.vy += 180 * dt;
+    }
+    state.particles = state.particles.filter(p => p.life > 0);
+
+    for (const f of state.floats) {
+      f.life -= dt;
+      f.y += f.vy * dt;
+    }
+    state.floats = state.floats.filter(f => f.life > 0);
+    separateFloats();
+
+    if (state.mode !== "play") return;
+    syncLayout();
+    if (state.modiGreetingDue) playModiGreeting();
+
+    const L = state.layout;
+    if (Math.random() < dt * 8) steam(L.kettleX, L.kettleY - 36);
+
+    if (state.pouring && state.cup) {
+      state.pourT += dt;
+      state.cup.fill = clamp(state.pourT / pourTime(), 0, 1);
+      if (Math.random() < 0.5) steam(state.cup.x, state.cup.y - 16);
+      if (state.pourT >= pourTime()) finishPour();
+    }
+
+    if (state.frying) {
+      state.fryT += dt;
+      if (Math.random() < 0.45) steam(L.fryerX + 12, L.fryerY - 24);
+      if (state.fryT >= fryTime()) finishFry();
+    }
+
+    updateTruck(dt);
+
+    state.spawnIn -= dt;
+    const waiting = state.customers.filter(c => c.phase !== "leave").length;
+    if (state.spawnIn <= 0 && waiting < 3) {
+      spawnCustomer();
+      state.spawnIn = rand(2.4, 4.2) / (1 + (state.stove - 1) * 0.12);
+    }
+
+    for (const c of state.customers) {
+      c.bob += dt * 6;
+      if (c.phase === "enter") {
+        c.x = lerp(c.x, c.targetX, 1 - Math.pow(0.001, dt));
+        if (Math.abs(c.x - c.targetX) < 3) {
+          c.x = c.targetX;
+          c.phase = "wait";
+        }
+      } else if (c.phase === "wait") {
+        c.patience -= dt;
+        if (c.patience <= 0) {
+          c.phase = "leave";
+          c.angry = true;
+          state.combo = 0;
+          say(c.modi ? "Narendra Modi left." : c.engineer ? "The engineer left. Order expired." : "A regular walked off.");
+          state.shake = 0.2;
+        }
+      } else if (c.phase === "leave") {
+        c.x += 140 * dt;
+      }
+    }
+    // reflow waiting targets
+    let slot = 0;
+    for (const c of state.customers) {
+      if (c.phase === "leave") continue;
+      c.targetX = Math.min(L.customerEdge, L.customerStop + slot * L.queueGap);
+      if (c.phase === "wait") c.x = lerp(c.x, c.targetX, 1 - Math.pow(0.01, dt));
+      slot++;
+    }
+    state.customers = state.customers.filter(c => c.x < state.w + 90);
+
+    for (const coin of state.coins) {
+      if (coin.caught || coin.lost) continue;
+      coin.vy += 620 * dt;
+      coin.x += coin.vx * dt;
+      coin.y += coin.vy * dt;
+      coin.spin += dt * 8;
+      if (coin.x < 12) { coin.x = 12; coin.vx *= -0.4; }
+      if (coin.x > state.w - 12) { coin.x = state.w - 12; coin.vx *= -0.4; }
+      if (coin.y >= L.floorY) {
+        coin.y = L.floorY;
+        if (coin.vy > 0) {
+          coin.vy *= -0.32;
+          coin.vx *= 0.65;
+          if (Math.abs(coin.vy) < 55) coin.vy = 0;
+        }
+        if (Math.abs(coin.vy) < 8) {
+          coin.grounded = true;
+          coin.floorT += dt;
+          if (coin.floorT > 0.85) {
+            coin.lost = true;
+            state.missed += coin.value;
+            state.combo = 0;
+            floatText(coin.x, coin.y - 10, "missed " + inr(coin.value), "#ff8a80");
+            beep(180, 0.08, "square", 0.03);
+          }
+        }
+      }
+    }
+    state.coins = state.coins.filter(c => !c.lost && !c.caught);
+  }
+
+  function roundRect(x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function drawSky() {
+    const g = ctx.createLinearGradient(0, 0, 0, state.h);
+    g.addColorStop(0, "#f6b26b");
+    g.addColorStop(0.35, "#e07a5f");
+    g.addColorStop(0.7, "#7b3f3a");
+    g.addColorStop(1, "#2b1a16");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, state.w, state.h);
+
+    // sun
+    ctx.fillStyle = "rgba(255, 214, 140, 0.9)";
+    ctx.beginPath();
+    ctx.arc(state.w * 0.82, state.h * 0.16, Math.min(state.w, state.h) * 0.07, 0, Math.PI * 2);
+    ctx.fill();
+
+    // distant buildings
+    ctx.fillStyle = "rgba(60, 28, 24, 0.45)";
+    const base = state.layout.ground - 70;
+    for (let i = 0; i < 8; i++) {
+      const bw = 40 + (i * 17) % 50;
+      const bh = 50 + (i * 29) % 80;
+      const x = (i * state.w) / 7 - 10;
+      ctx.fillRect(x, base - bh, bw, bh + 20);
+    }
+  }
+
+  function drawStall() {
+    const L = state.layout;
+    // street
+    ctx.fillStyle = "#3a2a24";
+    ctx.fillRect(0, L.ground, state.w, state.h - L.ground);
+    ctx.fillStyle = "#2a1d19";
+    ctx.fillRect(0, L.ground, state.w, 8);
+
+    // stall body grows upward as earnings rise, without covering the counter
+    const box = stallBox();
+    const sx = L.stallX, sy = box.roof, sw = L.stallW, sh = L.ground - sy;
+    ctx.fillStyle = "#6b3a24";
+    roundRect(sx, sy, sw, sh, 8);
+    ctx.fill();
+    ctx.fillStyle = "#8a4b2a";
+    ctx.fillRect(sx, sy, sw, 16);
+
+    // extra floors
+    const baseRoof = L.counterY - 78;
+    if (box.extra > 4) {
+      const floors = Math.max(1, Math.round(box.extra / (L.short ? 18 : L.portrait ? 26 : 30)));
+      for (let i = 0; i < floors; i++) {
+        const fy = baseRoof - (i + 1) * (box.extra / floors);
+        ctx.fillStyle = i % 2 ? "#7a452c" : "#5c3220";
+        ctx.fillRect(sx + 6, fy + 4, sw - 12, Math.max(10, box.extra / floors - 6));
+        ctx.fillStyle = "#f0c98a";
+        const windows = L.portrait ? 2 : 3;
+        for (let w = 0; w < windows; w++) {
+          ctx.fillRect(sx + 14 + w * ((sw - 28) / windows), fy + 8, 10, 8);
+        }
+      }
+    }
+
+    // awning
+    ctx.fillStyle = "#c0392b";
+    ctx.beginPath();
+    ctx.moveTo(sx - 8, sy + 8);
+    ctx.lineTo(sx + sw + 10, sy + 8);
+    ctx.lineTo(sx + sw - 6, sy - 22);
+    ctx.lineTo(sx + 6, sy - 22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#f2d0a4";
+    for (let i = 0; i < 6; i++) {
+      ctx.fillRect(sx + 4 + i * (sw / 6), sy - 20, sw / 12, 26);
+    }
+
+    // sign rides up with the roof and stays clear of the order text
+    ctx.fillStyle = "#2b1a12";
+    roundRect(sx + 10, sy - 52, Math.min(sw - 16, 168), 28, 6);
+    ctx.fill();
+    ctx.fillStyle = "#ffd27a";
+    ctx.font = "bold 14px Trebuchet MS, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("CHAI SHOP", sx + 18, sy - 33);
+
+    // counter runs from the stall to the customer
+    const counterX = sx + sw - 8;
+    const counterW = Math.max(48, L.counterEnd - counterX);
+    ctx.fillStyle = "#c48a4a";
+    roundRect(counterX, L.counterY - 10, counterW, 22, 4);
+    ctx.fill();
+    ctx.fillStyle = "#e0b06a";
+    ctx.fillRect(counterX, L.counterY - 10, counterW, 6);
+
+    // stove
+    const stoveScale = 1 + (state.stove - 1) * 0.12;
+    ctx.fillStyle = "#2c2c2c";
+    roundRect(L.kettleX - 28 * stoveScale, L.kettleY - 8, 56 * stoveScale, 18, 4);
+    ctx.fill();
+    ctx.fillStyle = state.stove > 1 ? "#ff7a18" : "#d35400";
+    ctx.beginPath();
+    ctx.ellipse(L.kettleX, L.kettleY - 2, 16 * stoveScale, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // kettle
+    ctx.fillStyle = "#b0b7c3";
+    ctx.beginPath();
+    ctx.ellipse(L.kettleX, L.kettleY - 22, 20, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#8d96a3";
+    ctx.fillRect(L.kettleX - 4, L.kettleY - 42, 8, 10);
+    ctx.strokeStyle = "#dfe6ee";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(L.kettleX + 18, L.kettleY - 24, 10, -0.8, 0.9);
+    ctx.stroke();
+    // spout
+    ctx.fillStyle = "#9aa3af";
+    ctx.beginPath();
+    ctx.moveTo(L.kettleX - 18, L.kettleY - 24);
+    ctx.lineTo(L.kettleX - 34, L.kettleY - 30);
+    ctx.lineTo(L.kettleX - 16, L.kettleY - 16);
+    ctx.fill();
+
+    if (state.pouring) {
+      ctx.strokeStyle = "rgba(196, 122, 58, 0.9)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(L.kettleX - 32, L.kettleY - 28);
+      ctx.quadraticCurveTo(state.cup ? state.cup.x - 8 : L.cupHomeX, L.kettleY - 10, state.cup ? state.cup.x : L.cupHomeX, (state.cup ? state.cup.y : L.cupHomeY) - 18);
+      ctx.stroke();
+    }
+
+    // fryer
+    if (state.fryer) {
+      ctx.fillStyle = "#3d3d3d";
+      roundRect(L.fryerX - 8, L.fryerY - 22, 46, 28, 4);
+      ctx.fill();
+      ctx.fillStyle = "#e6b325";
+      ctx.fillRect(L.fryerX - 2, L.fryerY - 16, 34, 8);
+      ctx.fillStyle = "#fff3c4";
+      ctx.font = "10px Trebuchet MS, sans-serif";
+      ctx.fillText("SAMOSA", L.fryerX - 4, L.fryerY + 2);
+    }
+
+    // tapri owner, plus more workers as the stall grows
+    const workerCount = box.workers;
+    const workerSpots = [];
+    for (let x = sx + 16; x <= sx + sw - 16; x += L.portrait ? 16 : 20) {
+      if (Math.abs(x - L.kettleX) < 24 || Math.abs(x - L.cupHomeX) < 20) continue;
+      workerSpots.push(x);
+    }
+    for (let i = 0; i < workerCount; i++) {
+      const wx = i === 0 ? sx + 22 : (workerSpots[i - 1] || sx + 16);
+      if (i > 0 && workerSpots[i - 1] == null) break;
+      // The owner stays by the counter. Extra staff stand along the stall floor, clear of the kettle.
+      const wy = i === 0 ? L.counterY - 36 : L.ground - 28;
+      ctx.fillStyle = "#f3d2b0";
+      ctx.beginPath();
+      ctx.arc(wx, wy, L.compact ? 7 : 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = i === 0 ? "#3d6b4f" : "#2f5d8a";
+      ctx.fillRect(wx - 8, wy + 8, 16, i === 0 ? 16 : 18);
+    }
+    if (box.level >= 2) {
+      ctx.fillStyle = "#d9a066";
+      roundRect(sx + sw - 36, L.counterY - 28, 22, 16, 3);
+      ctx.fill();
+    }
+    if (box.level >= 3 && Math.random() < 0.2) steam(sx + sw * 0.7, sy + 8);
+  }
+
+  function drawTruck() {
+    const truck = state.truck;
+    if (!truck) return;
+    const L = state.layout;
+    const box = stallBox();
+    const s = L.compact ? 0.82 : 1;
+    // The truck stays behind the stall. Clip it so no part shows above, beside, or in front.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(box.left, box.roof, Math.max(8, box.right - box.left), Math.max(8, L.ground - box.roof));
+    ctx.clip();
+    ctx.translate(truck.x, truck.y);
+    ctx.scale(s, s);
+    ctx.fillStyle = "#c45c26";
+    roundRect(0, -28, 54, 22, 4);
+    ctx.fill();
+    ctx.fillStyle = "#8a3b1d";
+    roundRect(40, -40, 28, 34, 4);
+    ctx.fill();
+    ctx.fillStyle = "#d7e7f2";
+    ctx.fillRect(46, -34, 16, 12);
+    ctx.fillStyle = "#222";
+    ctx.beginPath();
+    ctx.arc(14, -4, 6, 0, Math.PI * 2);
+    ctx.arc(52, -4, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCup() {
+    if (!state.cup) return;
+    const c = state.cup;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    // glass
+    ctx.fillStyle = "rgba(230, 245, 255, 0.35)";
+    ctx.strokeStyle = "#f4efe6";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-11, -22);
+    ctx.lineTo(-9, 4);
+    ctx.lineTo(9, 4);
+    ctx.lineTo(11, -22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    if (c.fill > 0) {
+      const h = 20 * c.fill;
+      ctx.fillStyle = c.oat ? "#d8c3a0" : "#c47a3a";
+      ctx.fillRect(-8, 2 - h, 16, h);
+      if (c.foam && c.fill > 0.7) {
+        ctx.fillStyle = "#f6efe4";
+        ctx.beginPath();
+        ctx.ellipse(0, 2 - h, 9, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (c.ready) {
+      ctx.strokeStyle = "#ffe08a";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-16, -28, 32, 36);
+    }
+    ctx.restore();
+  }
+
+  function drawSamosa() {
+    if (!state.samosa) return;
+    const s = state.samosa;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.fillStyle = "#e0a325";
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(12, 8);
+    ctx.lineTo(-12, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#b57b12";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPerson(c) {
+    const bob = Math.sin(c.bob) * (c.phase === "enter" || c.phase === "leave" ? 2.5 : 1);
+    const x = c.x, y = c.y + bob;
+    ctx.save();
+    ctx.translate(x, y);
+
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 16, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (c.engineer) {
+      // legs
+      ctx.fillStyle = "#1a1f2e";
+      ctx.fillRect(-8, -28, 6, 28);
+      ctx.fillRect(2, -28, 6, 28);
+      // suit
+      ctx.fillStyle = "#243656";
+      roundRect(-14, -62, 28, 36, 4);
+      ctx.fill();
+      // shirt
+      ctx.fillStyle = "#f4f1ea";
+      ctx.fillRect(-5, -60, 10, 16);
+      // tie stays on until win
+      if (state.mode !== "win") {
+        ctx.fillStyle = "#b42318";
+        ctx.beginPath();
+        ctx.moveTo(0, -58);
+        ctx.lineTo(4, -50);
+        ctx.lineTo(0, -36);
+        ctx.lineTo(-4, -50);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // head
+      ctx.fillStyle = "#e6b892";
+      ctx.beginPath();
+      ctx.arc(0, -72, 11, 0, Math.PI * 2);
+      ctx.fill();
+      // hair
+      ctx.fillStyle = "#2a211c";
+      ctx.beginPath();
+      ctx.arc(0, -76, 11, Math.PI, 0);
+      ctx.fill();
+      // glasses
+      ctx.strokeStyle = "#222";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-8, -75, 6, 4);
+      ctx.strokeRect(2, -75, 6, 4);
+      // laptop bag
+      ctx.fillStyle = "#3b2a22";
+      roundRect(12, -52, 14, 18, 3);
+      ctx.fill();
+      ctx.strokeStyle = "#2a211c";
+      ctx.beginPath();
+      ctx.moveTo(10, -58);
+      ctx.lineTo(18, -52);
+      ctx.stroke();
+    } else if (c.modi) {
+      // Simple cartoon visitor: saffron kurta, white hair and beard, and a forehead tilaka.
+      ctx.fillStyle = "#f4efe6";
+      ctx.fillRect(-7, -26, 5, 26);
+      ctx.fillRect(2, -26, 5, 26);
+      ctx.fillStyle = "#e07a2f";
+      roundRect(-14, -60, 28, 36, 5);
+      ctx.fill();
+      ctx.fillStyle = "#f6efe4";
+      ctx.fillRect(-4, -58, 8, 18);
+      ctx.fillStyle = "#e6b892";
+      ctx.beginPath();
+      ctx.arc(0, -72, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f3f0ea";
+      ctx.beginPath();
+      ctx.arc(0, -76, 11, Math.PI, 0.15);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, -64, 8, 6, 0, 0, Math.PI);
+      ctx.fill();
+      // Tilaka stays large enough to read on a phone.
+      ctx.fillStyle = "#d62828";
+      ctx.fillRect(-2.2, -84, 4.4, 12);
+      ctx.beginPath();
+      ctx.arc(0, -71.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "#2b211c";
+      ctx.fillRect(-7, -26, 5, 26);
+      ctx.fillRect(2, -26, 5, 26);
+      ctx.fillStyle = c.shirt;
+      roundRect(-13, -58, 26, 34, 5);
+      ctx.fill();
+      ctx.fillStyle = "#e0b089";
+      ctx.beginPath();
+      ctx.arc(0, -68, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#3a2a22";
+      ctx.beginPath();
+      ctx.arc(0, -72, 10, Math.PI, 0.2);
+      ctx.fill();
+    }
+
+    // patience only for the customer at the counter
+    if (c.phase === "wait" && isFrontCustomer(c)) {
+      const pct = clamp(c.patience / c.maxPatience, 0, 1);
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      // Keep the patience bar above the head, clear of the face and the order bubble.
+      ctx.fillRect(-16, -112, 32, 5);
+      ctx.fillStyle = pct > 0.35 ? "#7dce82" : "#e76f51";
+      ctx.fillRect(-16, -112, 32 * pct, 5);
+    }
+
+    ctx.restore();
+
+    if (c.phase === "leave" && c.reaction) {
+      const L = state.layout;
+      ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 100));
+      ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
+      ctx.textBaseline = "alphabetic";
+      return;
+    }
+
+    const waitingInLine = (c.phase === "wait" || c.phase === "enter") && !isFrontCustomer(c);
+    if (waitingInLine) {
+      const L = state.layout;
+      ctx.font = (L.compact ? 20 : 22) + "px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      let ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 98));
+      ctx.fillText(waitEmoji(c), clamp(c.x, 18, state.w - 18), ey);
+      ctx.textBaseline = "alphabetic";
+      return;
+    }
+
+  }
+
+  function drawBanner(c) {
+    if (!((c.phase === "wait" || c.phase === "enter") && isFrontCustomer(c))) return;
+    const box = bannerBox(c);
+    ctx.fillStyle = "rgba(255, 248, 236, 0.95)";
+    roundRect(box.x, box.y, box.w, box.h, 8);
+    ctx.fill();
+    ctx.fillStyle = "#3a2418";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    if (c.engineer || c.modi) {
+      ctx.font = "bold " + box.font + "px Trebuchet MS, sans-serif";
+      ctx.fillText(c.modi ? "Narendra Modi" : "Corporate order:", box.x + 8, box.y + 16);
+      ctx.font = box.font + "px Trebuchet MS, sans-serif";
+      wrapText(c.bubble, box.x + 8, box.y + 32, box.w - 16, 14);
+    } else {
+      ctx.font = box.font + "px Trebuchet MS, sans-serif";
+      ctx.fillText(c.bubble, box.x + 8, box.y + 20);
+    }
+  }
+
+  function bannerLines(text, maxW, font) {
+    ctx.font = font + "px Trebuchet MS, sans-serif";
+    const words = String(text || "").split(" ");
+    const lines = [];
+    let line = "";
+    for (const word of words) {
+      const test = line ? line + " " + word : word;
+      if (line && ctx.measureText(test).width > maxW) {
+        lines.push(line);
+        line = word;
+      } else line = test;
+    }
+    if (line) lines.push(line);
+    return lines.length ? lines : [""];
+  }
+
+  function bannerBox(c) {
+    const L = state.layout;
+    const font = L.compact ? 12 : 13;
+    const stall = stallBox();
+    let topMin = L.hudH + 8;
+    if (state.messageT > 0) topMin += 36;
+
+    let maxW = L.portrait ? state.w - 24 - state.safe.l - state.safe.r : Math.min(250, state.w - stall.right - 28);
+    maxW = Math.max(132, maxW);
+    const bodyFont = c.engineer ? font : font;
+    const titled = !!(c.engineer || c.modi);
+    const title = c.modi ? "Narendra Modi" : "Corporate order:";
+    const lines = titled ? bannerLines(c.bubble, maxW - 16, bodyFont) : [c.bubble];
+    ctx.font = (titled ? "bold " : "") + font + "px Trebuchet MS, sans-serif";
+    const titleW = titled ? ctx.measureText(title).width : 0;
+    ctx.font = bodyFont + "px Trebuchet MS, sans-serif";
+    const textW = Math.max(titleW, ...lines.map(line => ctx.measureText(line).width));
+    const bw = Math.min(maxW, Math.max(120, textW + 18));
+    const bh = titled ? 28 + lines.length * 14 : 30;
+
+    let bx;
+    let by;
+    if (L.portrait) {
+      // Upright order text sits in the open sky, clear of the stall and the queue.
+      bx = clamp((state.w - bw) / 2, 8 + state.safe.l, state.w - bw - 8 - state.safe.r);
+      by = topMin + 4;
+      if (by + bh > stall.top - 8) by = Math.max(topMin, stall.top - bh - 8);
+    } else {
+      bx = c.x - bw - 12;
+      by = c.y - (L.short ? 118 : 136);
+      by = Math.max(topMin, by);
+      if (bx < stall.right + 8) bx = stall.right + 10;
+      bx = clamp(bx, Math.min(stall.right + 8, state.w - bw - 8 - state.safe.r), state.w - bw - 8 - state.safe.r);
+      // If the banner would cover the stall, lift it into the sky and keep it upright.
+      if (bx < stall.right + 6 && by + bh > stall.top - 6) {
+        by = Math.max(topMin, stall.top - bh - 8);
+        bx = clamp(bx, 8 + state.safe.l, state.w - bw - 8 - state.safe.r);
+      }
+      // Keep the order bubble above the counter, with a clear gap.
+      const counterTop = L.counterY - 12;
+      if (by + bh > counterTop - 16) by = Math.max(topMin, counterTop - 16 - bh);
+      // Leave the patience bar and the customer's face uncovered.
+      if (bx + bw > c.x - 24) bx = Math.max(stall.right + 8, c.x - 24 - bw);
+    }
+    by = Math.max(topMin, by);
+    return { x: bx, y: by, w: bw, h: bh, font };
+  }
+
+  function wrapText(text, x, y, maxW, lh) {
+    const words = text.split(" ");
+    let line = "";
+    let yy = y;
+    for (const w of words) {
+      const test = line ? line + " " + w : w;
+      if (ctx.measureText(test).width > maxW) {
+        ctx.fillText(line, x, yy);
+        line = w;
+        yy += lh;
+      } else line = test;
+    }
+    if (line) ctx.fillText(line, x, yy);
+  }
+
+  function drawCoins() {
+    const s = state.layout.scale;
+    for (const coin of state.coins) {
+      ctx.save();
+      ctx.translate(coin.x, coin.y);
+      ctx.rotate(Math.sin(coin.spin) * 0.4);
+      ctx.scale(s, s);
+      ctx.fillStyle = "#f0c14b";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, coin.r, coin.r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#b8860b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "#7a4e00";
+      ctx.font = "bold 11px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("₹", 0, 1);
+      ctx.restore();
+    }
+  }
+
+  function drawHud() {
+    const L = state.layout;
+    const top = state.safe.t;
+    ctx.fillStyle = "rgba(20, 10, 8, 0.62)";
+    ctx.fillRect(0, 0, state.w, L.hudH);
+
+    ctx.fillStyle = "rgba(20, 10, 8, 0.45)";
+    ctx.fillRect(0, L.dockTop, state.w, L.barH);
+
+    const leftX = 10 + state.safe.l;
+    const rightX = state.w - 10 - state.safe.r;
+    const midGap = 12;
+    function pairFits(leftText, leftFont, rightText, rightFont) {
+      ctx.font = leftFont;
+      const lw = ctx.measureText(leftText).width;
+      ctx.font = rightFont;
+      const rw = ctx.measureText(rightText).width;
+      return leftX + lw + midGap + rw <= rightX;
+    }
+
+    if (L.portrait || L.narrow) {
+      const title = "Chai Shop";
+      let engineer = "Engineer " + inr(CORPORATE_PAY);
+      if (!pairFits(title, "bold 16px Trebuchet MS, sans-serif", engineer, "12px Trebuchet MS, sans-serif")) {
+        engineer = inr(CORPORATE_PAY);
+      }
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffe6b0";
+      ctx.font = "bold 16px Trebuchet MS, sans-serif";
+      ctx.fillText(title, leftX, top + 20);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffd0c2";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.fillText(engineer, rightX, top + 20);
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#f0c9a0";
+      ctx.font = "11px Trebuchet MS, sans-serif";
+      ctx.fillText("Your dream job to leave corporate.", leftX, top + 38, rightX - leftX);
+
+      let stall = "Stall " + inr(state.earned);
+      let wallet = "Wallet " + inr(state.rupees) + "  ·  " + state.served;
+      if (!pairFits(stall, "bold 14px Trebuchet MS, sans-serif", wallet, "12px Trebuchet MS, sans-serif")) {
+        wallet = inr(state.rupees) + " · " + state.served;
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 14px Trebuchet MS, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(stall, leftX, top + 58);
+      ctx.textAlign = "right";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.fillText(wallet, rightX, top + 58);
+    } else if (L.short) {
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffe6b0";
+      ctx.font = "bold 15px Trebuchet MS, sans-serif";
+      ctx.fillText("Chai Shop", leftX, top + 20);
+      const stallX = leftX + 92;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 13px Trebuchet MS, sans-serif";
+      const stall = "Stall " + inr(state.earned);
+      ctx.fillText(stall, stallX, top + 20);
+      ctx.font = "bold 13px Trebuchet MS, sans-serif";
+      const stallRight = stallX + ctx.measureText(stall).width;
+      let right = "Engineer " + inr(CORPORATE_PAY) + "   Wallet " + inr(state.rupees);
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      if (stallRight + midGap + ctx.measureText(right).width > rightX) {
+        right = inr(CORPORATE_PAY) + "  ·  " + inr(state.rupees);
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffd0c2";
+      ctx.fillText(right, rightX, top + 20);
+    } else {
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffe6b0";
+      ctx.font = "bold 18px Trebuchet MS, sans-serif";
+      ctx.fillText("Chai Shop", 12, top + 24);
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.fillStyle = "#f0c9a0";
+      ctx.fillText("Your dream job to leave corporate.", 12, top + 42);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 16px Trebuchet MS, sans-serif";
+      ctx.fillText("Stall  " + inr(state.earned), 12, top + 64);
+
+      let engineer = "Corporate engineer  " + inr(CORPORATE_PAY);
+      if (!pairFits("Chai Shop", "bold 18px Trebuchet MS, sans-serif", engineer, "13px Trebuchet MS, sans-serif")) {
+        engineer = inr(CORPORATE_PAY);
+      }
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffd0c2";
+      ctx.font = "13px Trebuchet MS, sans-serif";
+      ctx.fillText(engineer, state.w - 12, top + 24);
+      ctx.fillStyle = "#fff";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.fillText("Wallet  " + inr(state.rupees) + "   Served  " + state.served, state.w - 12, top + 44);
+    }
+
+    // progress
+    const barX = 10 + state.safe.l, barY = L.hudH - 12, barW = state.w - 20 - state.safe.l - state.safe.r, barH = 7;
+    ctx.fillStyle = "rgba(255,255,255,0.15)";
+    roundRect(barX, barY, barW, barH, 4);
+    ctx.fill();
+    const pct = clamp(state.earned / CORPORATE_PAY, 0, 1);
+    ctx.fillStyle = pct >= 1 ? "#7dce82" : "#f0c14b";
+    roundRect(barX, barY, Math.max(6, barW * pct), barH, 4);
+    ctx.fill();
+
+    if (state.mode === "play") {
+      function fitLabel(text, maxW, size, bold) {
+        let px = size;
+        ctx.font = (bold ? "bold " : "") + px + "px Trebuchet MS, sans-serif";
+        while (px > 9 && ctx.measureText(text).width > maxW) {
+          px -= 1;
+          ctx.font = (bold ? "bold " : "") + px + "px Trebuchet MS, sans-serif";
+        }
+      }
+      for (const b of uiButtons()) {
+        const cost = upgradeCost(b.id);
+        const can = cost != null && state.rupees >= cost;
+        ctx.fillStyle = can ? "#8a3b1d" : "rgba(40, 22, 16, 0.85)";
+        roundRect(b.x, b.y, b.w, b.h, 8);
+        ctx.fill();
+        ctx.strokeStyle = can ? "#ffd27a" : "rgba(255,255,255,0.15)";
+        ctx.stroke();
+        ctx.fillStyle = "#fff6e8";
+        ctx.textAlign = "center";
+        fitLabel(b.label, b.w - 8, L.compact ? 13 : 12, true);
+        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h * 0.42, b.w - 8);
+        ctx.fillStyle = "#ffd27a";
+        fitLabel(b.sub, b.w - 8, L.compact ? 12 : 11, false);
+        ctx.fillText(b.sub, b.x + b.w / 2, b.y + b.h * 0.74, b.w - 8);
+      }
+
+      for (const b of actionButtons().concat(recipeButtons())) {
+        const dim = state.paused && b.id !== "pause";
+        ctx.globalAlpha = dim ? 0.45 : 1;
+        ctx.fillStyle = b.id === "pause" ? (state.paused ? "#2f6f4e" : "rgba(30, 16, 12, 0.88)") : (b.on ? "#2f6f4e" : "rgba(30, 16, 12, 0.85)");
+        roundRect(b.x, b.y, b.w, b.h, 7);
+        ctx.fill();
+        if (b.id === "pause") {
+          ctx.strokeStyle = "#ffd27a";
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "center";
+        fitLabel(b.label, b.w - 8, L.compact ? 13 : 12, true);
+        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h * 0.64, b.w - 8);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    if (state.messageT > 0 && state.mode === "play" && !state.paused) {
+      const box = statusBox();
+      if (box) {
+        ctx.fillStyle = "rgba(20, 10, 8, 0.72)";
+        roundRect(box.x, box.y, box.w, box.h, 8);
+        ctx.fill();
+        ctx.fillStyle = "#ffe6b0";
+        ctx.font = "bold " + (L.compact ? 13 : 14) + "px Trebuchet MS, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(state.message, box.x + box.w / 2, box.y + 19, box.w - 12);
+      }
+    }
+  }
+
+  function drawPause() {
+    if (!state.paused || state.mode !== "play") return;
+    const L = state.layout;
+    ctx.fillStyle = "rgba(16, 8, 6, 0.38)";
+    ctx.fillRect(0, L.hudH, state.w, Math.max(0, L.dockTop - L.hudH));
+    const label = "Paused";
+    const hint = showKeyHints() ? "Press P or tap Resume." : "Tap Resume to continue.";
+    ctx.font = "bold 22px Trebuchet MS, sans-serif";
+    const tw = Math.max(ctx.measureText(label).width, ctx.measureText(hint).width) + 36;
+    const bw = Math.min(state.w - 24, tw);
+    const bh = 64;
+    const bx = (state.w - bw) / 2;
+    let by = L.hudH + 56;
+    const front = frontCustomer();
+    if (front && (front.phase === "wait" || front.phase === "enter")) {
+      const banner = bannerBox(front);
+      if (by < banner.y + banner.h + 10 && by + bh > banner.y - 10) by = banner.y + banner.h + 12;
+    }
+    by = Math.min(by, L.counterY - bh - 20);
+    ctx.fillStyle = "rgba(20, 10, 8, 0.86)";
+    roundRect(bx, by, bw, bh, 10);
+    ctx.fill();
+    ctx.fillStyle = "#ffe6b0";
+    ctx.textAlign = "center";
+    ctx.font = "bold 22px Trebuchet MS, sans-serif";
+    ctx.fillText(label, state.w / 2, by + 28);
+    ctx.font = "13px Trebuchet MS, sans-serif";
+    ctx.fillStyle = "#ffd0b0";
+    ctx.fillText(hint, state.w / 2, by + 50, bw - 16);
+  }
+
+  function drawTitle() {
+    const L = state.layout;
+    ctx.fillStyle = "rgba(20, 8, 6, 0.45)";
+    ctx.fillRect(0, 0, state.w, state.h);
+    ctx.textAlign = "center";
+    const titleSize = Math.min(52, Math.max(28, state.w * 0.09));
+    ctx.fillStyle = "#ffe6b0";
+    ctx.font = "bold " + titleSize + "px Trebuchet MS, sans-serif";
+    const titleY = L.short ? state.h * 0.28 : state.h * 0.30;
+    ctx.fillText("Chai Shop", state.w / 2, titleY);
+    ctx.fillStyle = "#ffd0b0";
+    ctx.font = "italic " + Math.min(20, Math.max(13, state.w * 0.038)) + "px Trebuchet MS, sans-serif";
+    ctx.fillText("Your dream job to leave corporate.", state.w / 2, titleY + 28);
+
+    ctx.fillStyle = "#fff6e8";
+    const body = L.compact ? 13 : 15;
+    ctx.font = body + "px Trebuchet MS, sans-serif";
+    const lines = L.portrait ? [
+      "One stall. One kettle.",
+      "A handful of regulars.",
+      "Tap the kettle to pour.",
+      "Slide the cup across.",
+      "Catch the payment.",
+      "Match the engineer's order.",
+      "Earn more than " + inr(CORPORATE_PAY) + "."
+    ] : [
+      "One stall. One kettle. A handful of regulars.",
+      "Tap or click the kettle to pour, slide the cup across,",
+      "and catch the payment before it hits the floor.",
+      "Match the corporate engineer's complicated order.",
+      "Earn more than " + inr(CORPORATE_PAY) + " and the stall is yours."
+    ];
+    const lineH = L.short ? 18 : 22;
+    const startY = titleY + (L.short ? 52 : 64);
+    lines.forEach((line, i) => ctx.fillText(line, state.w / 2, startY + i * lineH, state.w - 28));
+
+    const pulse = 0.75 + Math.sin(state.t * 4) * 0.25;
+    const bw = Math.min(240, state.w - 40);
+    const by = Math.min(state.h - 70 - state.safe.b, Math.max(startY + lines.length * lineH + 16, state.h * 0.72));
+    ctx.fillStyle = "rgba(192, 57, 43, " + pulse + ")";
+    roundRect(state.w / 2 - bw / 2, by, bw, 48, 12);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 18px Trebuchet MS, sans-serif";
+    ctx.fillText("Tap to open the stall", state.w / 2, by + 30);
+  }
+
+  function drawWin() {
+    ctx.fillStyle = "rgba(16, 8, 6, 0.62)";
+    ctx.fillRect(0, 0, state.w, state.h);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffe6b0";
+    ctx.font = "bold " + Math.min(40, Math.max(24, state.w * 0.07)) + "px Trebuchet MS, sans-serif";
+    ctx.fillText("The stall's yours.", state.w / 2, state.h * 0.28, state.w - 24);
+    ctx.fillStyle = "#ffd0b0";
+    ctx.font = "italic " + (state.layout.compact ? 18 : 20) + "px Trebuchet MS, sans-serif";
+    ctx.fillText("The tie comes off.", state.w / 2, state.h * 0.28 + 34);
+    ctx.fillStyle = "#fff";
+    ctx.font = (state.layout.compact ? 14 : 16) + "px Trebuchet MS, sans-serif";
+    ctx.fillText("You earned " + inr(state.earned) + ".", state.w / 2, state.h * 0.28 + 66, state.w - 24);
+    ctx.fillText("The corporate engineer earned " + inr(CORPORATE_PAY) + ".", state.w / 2, state.h * 0.28 + 88, state.w - 24);
+    ctx.fillText("Served " + state.served + " cups. Best combo " + state.bestCombo + ".", state.w / 2, state.h * 0.28 + 110, state.w - 24);
+
+    // engineer without tie, celebrating
+    const fake = {
+      engineer: true, x: state.w / 2, y: state.h * 0.72, bob: state.t * 6,
+      phase: "wait", patience: 1, maxPatience: 1, bubble: "", shirt: "#243656"
+    };
+    // draw a simplified celebration figure via drawPerson would add bubble; draw manually
+    ctx.save();
+    ctx.translate(state.w / 2, state.h * 0.70);
+    ctx.fillStyle = "#243656";
+    roundRect(-16, -50, 32, 40, 4);
+    ctx.fill();
+    ctx.fillStyle = "#f4f1ea";
+    ctx.fillRect(-6, -48, 12, 14);
+    ctx.fillStyle = "#e6b892";
+    ctx.beginPath();
+    ctx.arc(0, -62, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2a211c";
+    ctx.beginPath();
+    ctx.arc(0, -66, 12, Math.PI, 0);
+    ctx.fill();
+    // tie on the ground
+    ctx.fillStyle = "#b42318";
+    ctx.beginPath();
+    ctx.moveTo(28, -8);
+    ctx.lineTo(34, 2);
+    ctx.lineTo(28, 16);
+    ctx.lineTo(22, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    const pulse = 0.75 + Math.sin(state.t * 4) * 0.25;
+    const playY = Math.min(state.h - 64 - state.safe.b, state.h * 0.82);
+    ctx.fillStyle = "rgba(47, 111, 78, " + pulse + ")";
+    roundRect(state.w / 2 - 100, playY, 200, 46, 12);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 18px Trebuchet MS, sans-serif";
+    ctx.fillText("Play again", state.w / 2, playY + 29);
+
+    // confetti
+    if (Math.random() < 0.4) {
+      burst(rand(0, state.w), rand(0, state.h * 0.3), pick(["#ffd166", "#ef476f", "#06d6a0", "#f4a261"]), 2);
+    }
+  }
+
+  function draw() {
+    ctx.save();
+    if (state.shake > 0) {
+      ctx.translate(rand(-3, 3), rand(-2, 2));
+    }
+    drawSky();
+    drawTruck();
+    drawStall();
+
+    // customers back to front
+    const sorted = state.customers.slice().sort((a, b) => a.x - b.x);
+    for (const c of sorted) drawPerson(c);
+
+    drawSamosa();
+    drawCup();
+    drawCoins();
+
+    for (const p of state.particles) {
+      ctx.globalAlpha = clamp(p.life, 0, 1);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    for (const f of state.floats) {
+      ctx.globalAlpha = clamp(f.life, 0, 1);
+      ctx.font = "bold 14px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(30, 14, 8, 0.85)";
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.globalAlpha = 1;
+    }
+    const front = frontCustomer();
+    if (front) drawBanner(front);
+    for (const c of state.customers) {
+      if (c.phase === "leave" && c.reaction) {
+        const L = state.layout;
+        ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 100));
+        ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
+        ctx.textBaseline = "alphabetic";
+      }
+    }
+
+    drawHud();
+    drawPause();
+    if (state.mode === "title") drawTitle();
+    if (state.mode === "win") drawWin();
+
+    // hint near kettle during play
+    if (state.mode === "play" && state.cup && !state.cup.ready && !state.pouring) {
+      ctx.fillStyle = "rgba(255, 230, 176, 0.9)";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("tap kettle", state.layout.cupHomeX, state.layout.kettleY - 36);
+    }
+    if (state.mode === "play" && state.cup && state.cup.ready && !state.cup.held) {
+      ctx.fillStyle = "rgba(255, 230, 176, 0.95)";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("slide cup →", state.cup.x, state.cup.y - 46);
+    }
+    if (state.mode === "play" && state.samosa && state.samosa.ready && !state.samosa.held) {
+      ctx.fillStyle = "rgba(255, 230, 176, 0.95)";
+      ctx.font = "12px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("slide samosa →", state.samosa.x, state.samosa.y - 22);
+    }
+
+    ctx.restore();
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  makeCup();
+  requestAnimationFrame(frame);
+
+  // Expose a tiny hook for automated checks without changing gameplay.
+  window.ChaiTapri = {
+    getState: () => ({
+      mode: state.mode,
+      earned: state.earned,
+      rupees: state.rupees,
+      served: state.served,
+      customers: state.customers.length,
+      cupReady: !!(state.cup && state.cup.ready),
+      pouring: state.pouring,
+      w: state.w,
+      h: state.h,
+      portrait: !!(state.layout && state.layout.portrait),
+      kettle: state.layout ? { x: state.layout.kettleX, y: state.layout.kettleY } : null,
+      cup: state.cup ? { x: state.cup.x, y: state.cup.y, ready: state.cup.ready } : null,
+      serveX: state.layout ? state.layout.serveX : null,
+      coins: state.coins.map(c => ({ x: c.x, y: c.y, value: c.value })),
+      queue: state.customers.filter(c => c.phase !== "leave").map(c => ({
+        x: c.x, y: c.y, phase: c.phase, engineer: c.engineer, modi: !!c.modi, wantsSamosa: !!c.wantsSamosa,
+        patience: c.patience, maxPatience: c.maxPatience, front: isFrontCustomer(c),
+        emoji: isFrontCustomer(c) ? null : waitEmoji(c), bubble: isFrontCustomer(c) ? c.bubble : null
+      })),
+      reactions: state.customers.filter(c => c.reaction).map(c => ({ x: c.x, reaction: c.reaction, phase: c.phase })),
+      counterEnd: state.layout ? state.layout.counterEnd : null,
+      customerStop: state.layout ? state.layout.customerStop : null,
+      recipe: recipeButtons(),
+      samosaButtons: samosaButtons(),
+      buttons: allButtons(),
+      keyHints: showKeyHints(),
+      ground: state.layout ? state.layout.ground : null,
+      dockTop: state.layout ? state.layout.dockTop : null,
+      modiGreetingDue: state.modiGreetingDue,
+      modiGreetingPlays: state.modiGreetingPlays,
+      modiGreetingSkipped: state.modiGreetingSkipped,
+      fryer: state.fryer,
+      frying: state.frying,
+      samosa: state.samosa ? { x: state.samosa.x, y: state.samosa.y, ready: state.samosa.ready } : null,
+      banner: (() => {
+        const front = frontCustomer();
+        return front && front.engineer ? front.bubble : (front ? front.bubble : null);
+      })(),
+      bannerBox: (() => {
+        const front = frontCustomer();
+        return front && (front.phase === "wait" || front.phase === "enter") ? bannerBox(front) : null;
+      })(),
+      stall: state.layout ? stallBox() : null,
+      truck: state.truck ? { x: state.truck.x, phase: state.truck.phase, amount: state.truck.amount, dropped: state.truck.dropped } : null,
+      truckIn: state.truckIn,
+      lastDrop: state.lastDrop,
+      paused: state.paused,
+      pause: pauseButton(),
+      message: state.messageT > 0 ? state.message : "",
+      status: statusBox(),
+      floats: state.floats.map(f => ({ x: f.x, y: f.y, text: f.text, half: f.half }))
+    }),
+    start: startGame,
+    pause: togglePause,
+    setEarnings: (n) => {
+      if (!/[?&]debug=1(?:&|$)/.test(location.search)) return;
+      state.earned = Math.max(0, Number(n) || 0);
+      state.rupees = state.earned;
+    },
+    debugScene: (kind) => {
+      if (!/[?&]debug=1(?:&|$)/.test(location.search)) return;
+      if (state.mode !== "play") startGame();
+      state.customers = [];
+      state.coins = [];
+      state.floats = [];
+      state.messageT = 0;
+      if (kind === "samosa") {
+        state.fryer = Math.max(1, state.fryer);
+        state.served = Math.max(state.served, 1);
+        spawnCustomer();
+        const front = state.customers[state.customers.length - 1];
+        front.engineer = false;
+        front.modi = false;
+        front.wantsSamosa = true;
+        front.patience = 26;
+        front.maxPatience = 26;
+        front.bubble = "Garam samosa";
+        front.phase = "wait";
+        front.x = state.layout.customerStop;
+        front.targetX = front.x;
+      } else if (kind === "modi") {
+        spawnCustomer();
+        const front = state.customers[state.customers.length - 1];
+        front.engineer = false;
+        front.modi = true;
+        front.wantsSamosa = false;
+        front.patience = 24;
+        front.maxPatience = 24;
+        front.shirt = "#e07a2f";
+        front.bubble = "Cutting chai";
+        front.phase = "wait";
+        front.x = state.layout.customerStop;
+        front.targetX = front.x;
+        say("Narendra Modi arrived.");
+        requestModiGreeting();
+        syncLayout();
+      } else if (kind === "engineer") {
+        state.served = Math.max(state.served, 2);
+        spawnCustomer();
+        const front = state.customers[state.customers.length - 1];
+        front.engineer = true;
+        front.modi = false;
+        front.wantsSamosa = false;
+        front.patience = 22;
+        front.maxPatience = 22;
+        front.shirt = "#1e2a4a";
+        front.order = { foam: true, oat: true, sugar: 2 };
+        front.bubble = orderText(front);
+        front.phase = "wait";
+        front.x = state.layout.customerStop;
+        front.targetX = front.x;
+        syncLayout();
+      } else if (kind === "bonus") {
+        spawnTruck();
+        state.truck.x = state.truck.stopX;
+        state.truck.phase = "drop";
+        state.truck.bagT = 0.4;
+      }
+    },
+    dropOdds: () => ({
+      jackpot: 10000,
+      jackpotChance: 1 / 1000,
+      maxDrop: 10000,
+      minDrop: 100,
+      amounts: TRUCK_AMOUNTS.concat([10000])
+    })
+  };
+})();
+  </script>
+</body>
+</html>
