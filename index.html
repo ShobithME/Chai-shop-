@@ -137,7 +137,6 @@
     messageT: 0,
     shake: 0,
     winT: 0,
-    workersReady: false,
     workerPhase: "idle",
     workerT: 0,
     pointer: { x: 0, y: 0, down: false, id: null },
@@ -396,7 +395,7 @@
     const L = state.layout;
     ctx.font = "bold " + (L.compact ? 13 : 14) + "px Trebuchet MS, sans-serif";
     const tw = Math.min(state.w - 20, ctx.measureText(state.message).width + 24);
-    const my = L.hudH + 8 + (state.workersReady ? 30 : 0);
+    const my = L.hudH + 8 + (state.workerPhase === "auto" ? 30 : 0);
     const width = Math.min(tw, state.w - 20);
     const x = (state.w - width) / 2;
     return { x, y: my, w: width, h: 28 };
@@ -410,7 +409,7 @@
   function floatBlocked(fx, fy, half) {
     const L = state.layout;
     const label = { x: fx - half, y: fy - 16, w: half * 2, h: 22 };
-    if (fy < L.hudH + 18 + (state.workersReady ? 30 : 0) || fy > L.ground - 8) return true;
+    if (fy < L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0) || fy > L.ground - 8) return true;
     if (L.dockTop && fy > L.dockTop - 10) return true;
     const status = statusBox();
     if (status && rectsOverlap(label, status, 10)) return true;
@@ -668,7 +667,6 @@
     state.paused = false;
     state.pourT = 0;
     state.winT = 0;
-    state.workersReady = false;
     state.workerPhase = "idle";
     state.workerT = 0;
     state.samosa = null;
@@ -756,6 +754,7 @@
     if (customer.modi) modiTip(customer);
     else if (customer.reaction === "😊") maybeTip(customer);
     beep(orderOk ? 480 : 180, 0.08, orderOk ? "triangle" : "square", 0.05);
+    noteComboServe();
     return true;
   }
 
@@ -780,6 +779,7 @@
     state.samosa = null;
     say("Samosa served. Catch the rupees!");
     if (customer.reaction === "😊") maybeTip(customer);
+    noteComboServe();
     beep(520, 0.08, "triangle", 0.05);
     return true;
   }
@@ -840,7 +840,7 @@
     const L = state.layout;
     let top = L.hudH + 10;
     if (state.mode === "play" && state.messageT > 0) top += 36;
-    if (state.mode === "play" && state.workersReady) top += 30;
+    if (state.mode === "play" && state.workerPhase === "auto") top += 30;
     // Portrait order text sits under the header, so the stall stops below it.
     if (L.portrait) top += 58;
     return top;
@@ -1415,18 +1415,24 @@
   }
 
   const WORKER_AUTO_SECONDS = 20;
-  const WORKER_COOLDOWN_SECONDS = 50;
 
   function startWorkerAuto() {
     state.workerPhase = "auto";
     state.workerT = WORKER_AUTO_SECONDS;
-    say("Workers are running the stall.", 2.2);
+    say("Combo of 3. Workers are running the stall.", 2.2);
   }
 
-  function startWorkerCooldown() {
-    state.workerPhase = "cooldown";
-    state.workerT = WORKER_COOLDOWN_SECONDS;
+  function stopWorkerAuto() {
+    state.workerPhase = "idle";
+    state.workerT = 0;
+    state.combo = 0;
     say("Workers stepped back. You run the stall.", 2.2);
+  }
+
+  function noteComboServe() {
+    // A combo of 3 means three serves in a row before a customer wait expires or a payment is missed.
+    if (state.mode !== "play" || state.workerPhase === "auto") return;
+    if (state.combo === 3) startWorkerAuto();
   }
 
   function runWorkerShift() {
@@ -1455,34 +1461,22 @@
   }
 
   function updateWorkers(dt) {
-    if (state.mode !== "play") return;
-    if (!state.workersReady && stallBox().workers >= 2) {
-      state.workersReady = true;
-      startWorkerAuto();
-    }
-    if (!state.workersReady) return;
+    if (state.mode !== "play" || state.workerPhase !== "auto") return;
     state.workerT -= dt;
-    if (state.workerPhase === "auto") {
-      runWorkerShift();
-      if (state.mode === "play" && state.workerT <= 0) startWorkerCooldown();
-    } else if (state.workerPhase === "cooldown" && state.workerT <= 0) {
-      startWorkerAuto();
-    }
+    runWorkerShift();
+    if (state.mode === "play" && state.workerT <= 0) stopWorkerAuto();
   }
 
   function drawWorkerStatus() {
-    if (state.mode !== "play" || !state.workersReady || !state.layout) return;
+    if (state.mode !== "play" || state.workerPhase !== "auto" || !state.layout) return;
     const L = state.layout;
     const secs = Math.max(0, Math.ceil(state.workerT));
-    const auto = state.workerPhase === "auto";
-    const text = auto
-      ? "Workers automated · " + secs + "s left"
-      : "Manual work · workers return in " + secs + "s";
+    const text = "Workers automated · " + secs + "s left";
     ctx.font = "bold " + (L.compact ? 12 : 13) + "px Trebuchet MS, sans-serif";
     const tw = Math.min(state.w - 20, ctx.measureText(text).width + 22);
     const x = (state.w - tw) / 2;
     const y = L.hudH + 6;
-    ctx.fillStyle = auto ? "rgba(47, 111, 78, 0.92)" : "rgba(40, 22, 16, 0.88)";
+    ctx.fillStyle = "rgba(47, 111, 78, 0.92)";
     roundRect(x, y, tw, 24, 8);
     ctx.fill();
     ctx.fillStyle = "#fff6e8";
@@ -1872,7 +1866,7 @@
       ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 100));
+      const ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 100));
       ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1884,7 +1878,7 @@
       ctx.font = (L.compact ? 20 : 22) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      let ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 98));
+      let ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 98));
       ctx.fillText(waitEmoji(c), clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1932,7 +1926,7 @@
     const L = state.layout;
     const font = L.compact ? 12 : 13;
     const stall = stallBox();
-    let topMin = L.hudH + 8 + (state.workersReady ? 30 : 0);
+    let topMin = L.hudH + 8 + (state.workerPhase === "auto" ? 30 : 0);
     if (state.messageT > 0) topMin += 36;
 
     let maxW = L.portrait ? state.w - 24 - state.safe.l - state.safe.r : Math.min(250, state.w - stall.right - 28);
@@ -2403,7 +2397,7 @@
         ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 100));
+        const ey = Math.max(L.hudH + 18 + (state.workerPhase === "auto" ? 30 : 0), c.y - (L.short ? 86 : 100));
         ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
         ctx.textBaseline = "alphabetic";
       }
@@ -2502,7 +2496,7 @@
       lastDrop: state.lastDrop,
       paused: state.paused,
       pause: pauseButton(),
-      workersReady: state.workersReady,
+      combo: state.combo,
       workerPhase: state.workerPhase,
       workerT: state.workerT,
       workerCount: state.layout ? stallBox().workers : 1,

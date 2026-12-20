@@ -23,7 +23,7 @@ Open `index.html` in a browser, or use the public URL. The canvas fills the scre
 - Every 30 seconds a hidden bonus from ₹100 to ₹10,000 is added. The truck stays behind the stall
 - Spend wallet rupees on a bigger stove, better chai, and a samosa fryer
 - As stall earnings grow, the building gets taller and more workers join
-- When a second worker joins, the stall runs automatically for 20 seconds: workers pour, serve, and catch payment. Then you work manually for 50 seconds, and the 20-second automation returns. The remaining automation or cooldown time stays on screen
+- Serve three customers in a row before anyone walks off or a payment is missed, and the workers run the stall for 20 seconds: they pour, serve, and catch payment. The screen shows Workers automated and the seconds left. After 20 seconds you work manually again until you complete another combo of three
 
 Touch and mouse both work. The page does not scroll or zoom while you play.
 
