@@ -16,13 +16,14 @@ Open `index.html` in a browser, or use the public URL. The canvas fills the scre
 - After the samosa fryer is bought, some customers order samosas. Tap Fry samosa or the fryer, then slide the samosa across or tap Serve. Samosa customers wait 26 seconds; ordinary chai customers wait 16 seconds
 - Tap or click falling rupees before they hit the floor
 - Tap Pause, or press P, Escape, or Space, to freeze the stall. Resume continues from the same moment
-- Tap Portfolio in the top-right corner to open Shobith's portfolio in a new tab
+- Tap the small info icon in the top-right corner to open Shobith's portfolio in a new tab
 - On a computer, each button shows its key: Fill chai F, Fry samosa R, Serve Enter, Foam 1, Oat milk 2, Sugar 3, Zero sugar 0, Stove 4, Chai 5, Samosa 6, Pause P. Phones and tablets keep touch controls and hide the key labels
 - A happy customer may leave a tip
 - Once in a while Narendra Modi visits, says “Namaste bhaiyo,” and tips ₹5,000
 - Every 30 seconds a hidden bonus from ₹100 to ₹10,000 is added. The truck stays behind the stall
 - Spend wallet rupees on a bigger stove, better chai, and a samosa fryer
 - As stall earnings grow, the building gets taller and more workers join
+- When a second worker joins, the stall runs automatically for 20 seconds: workers pour, serve, and catch payment. Then you work manually for 50 seconds, and the 20-second automation returns. The remaining automation or cooldown time stays on screen
 
 Touch and mouse both work. The page does not scroll or zoom while you play.
 

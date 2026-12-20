@@ -43,44 +43,48 @@
     #portfolio {
       position: fixed;
       z-index: 5;
-      top: calc(6px + var(--sat));
-      right: calc(8px + var(--sar));
+      top: calc(4px + var(--sat));
+      right: calc(6px + var(--sar));
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 88px;
-      height: 30px;
-      padding: 0 12px;
-      border: 1px solid rgba(255, 210, 122, 0.85);
-      border-radius: 8px;
-      background: rgba(30, 16, 12, 0.92);
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
       color: #fff6e8;
-      font: bold 13px "Trebuchet MS", "Segoe UI", sans-serif;
-      letter-spacing: 0.01em;
       text-decoration: none;
       cursor: pointer;
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
-      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
     }
-    #portfolio:hover,
+    #portfolio svg {
+      display: block;
+      width: 22px;
+      height: 22px;
+      filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.35));
+    }
+    #portfolio:hover svg circle,
+    #portfolio:focus-visible svg circle {
+      fill: #8a3b1d;
+    }
     #portfolio:focus-visible {
-      background: #8a3b1d;
-      outline: none;
-    }
-    @media (max-width: 420px) {
-      #portfolio {
-        min-width: 80px;
-        height: 28px;
-        padding: 0 10px;
-        font-size: 12px;
-      }
+      outline: 2px solid #ffd27a;
+      outline-offset: 1px;
     }
   </style>
 </head>
 <body>
   <canvas id="game" aria-label="Chai Shop game"></canvas>
-  <a id="portfolio" href="https://shobith-lark.vercel.app" target="_blank" rel="noopener noreferrer">Portfolio</a>
+  <a id="portfolio" href="https://shobith-lark.vercel.app" target="_blank" rel="noopener noreferrer" aria-label="Open Shobith's portfolio" title="Portfolio">
+    <svg viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+      <circle cx="11" cy="11" r="10" fill="rgba(30, 16, 12, 0.92)" stroke="rgba(255, 210, 122, 0.9)" stroke-width="1.4"/>
+      <circle cx="11" cy="6.4" r="1.35" fill="#fff6e8"/>
+      <rect x="9.85" y="9.1" width="2.3" height="7.1" rx="1.15" fill="#fff6e8"/>
+    </svg>
+  </a>
   <script>
 (() => {
   "use strict";
@@ -133,6 +137,9 @@
     messageT: 0,
     shake: 0,
     winT: 0,
+    workersReady: false,
+    workerPhase: "idle",
+    workerT: 0,
     pointer: { x: 0, y: 0, down: false, id: null },
     drag: null,
     hover: null,
@@ -214,8 +221,8 @@
   function placePortfolioButton() {
     const el = portfolioButton();
     if (!el) return;
-    el.style.top = "calc(6px + var(--sat))";
-    el.style.right = "calc(8px + var(--sar))";
+    el.style.top = "calc(4px + var(--sat))";
+    el.style.right = "calc(6px + var(--sar))";
   }
 
   function showKeyHints() {
@@ -389,7 +396,7 @@
     const L = state.layout;
     ctx.font = "bold " + (L.compact ? 13 : 14) + "px Trebuchet MS, sans-serif";
     const tw = Math.min(state.w - 20, ctx.measureText(state.message).width + 24);
-    const my = L.hudH + 8;
+    const my = L.hudH + 8 + (state.workersReady ? 30 : 0);
     const width = Math.min(tw, state.w - 20);
     const x = (state.w - width) / 2;
     return { x, y: my, w: width, h: 28 };
@@ -403,7 +410,7 @@
   function floatBlocked(fx, fy, half) {
     const L = state.layout;
     const label = { x: fx - half, y: fy - 16, w: half * 2, h: 22 };
-    if (fy < L.hudH + 18 || fy > L.ground - 8) return true;
+    if (fy < L.hudH + 18 + (state.workersReady ? 30 : 0) || fy > L.ground - 8) return true;
     if (L.dockTop && fy > L.dockTop - 10) return true;
     const status = statusBox();
     if (status && rectsOverlap(label, status, 10)) return true;
@@ -661,6 +668,9 @@
     state.paused = false;
     state.pourT = 0;
     state.winT = 0;
+    state.workersReady = false;
+    state.workerPhase = "idle";
+    state.workerT = 0;
     state.samosa = null;
     state.frying = false;
     state.fryT = 0;
@@ -830,6 +840,7 @@
     const L = state.layout;
     let top = L.hudH + 10;
     if (state.mode === "play" && state.messageT > 0) top += 36;
+    if (state.mode === "play" && state.workersReady) top += 30;
     // Portrait order text sits under the header, so the stall stops below it.
     if (L.portrait) top += 58;
     return top;
@@ -1312,6 +1323,8 @@
 
     if (state.mode !== "play") return;
     syncLayout();
+    updateWorkers(dt);
+    if (state.mode !== "play") return;
     if (state.modiGreetingDue) playModiGreeting();
 
     const L = state.layout;
@@ -1399,6 +1412,82 @@
       }
     }
     state.coins = state.coins.filter(c => !c.lost && !c.caught);
+  }
+
+  const WORKER_AUTO_SECONDS = 20;
+  const WORKER_COOLDOWN_SECONDS = 50;
+
+  function startWorkerAuto() {
+    state.workerPhase = "auto";
+    state.workerT = WORKER_AUTO_SECONDS;
+    say("Workers are running the stall.", 2.2);
+  }
+
+  function startWorkerCooldown() {
+    state.workerPhase = "cooldown";
+    state.workerT = WORKER_COOLDOWN_SECONDS;
+    say("Workers stepped back. You run the stall.", 2.2);
+  }
+
+  function runWorkerShift() {
+    for (const coin of state.coins) {
+      if (!coin.caught && !coin.lost) catchCoin(coin);
+    }
+    if (state.mode !== "play") return;
+    const front = state.customers.find(c => c.phase === "wait");
+    if (!front) return;
+    if (front.wantsSamosa) {
+      if (!state.fryer) return;
+      if (state.samosa && state.samosa.ready) serveSamosa(front);
+      else if (!state.frying) tryFry();
+      return;
+    }
+    if (front.engineer) {
+      state.recipe.foam = !!front.order.foam;
+      state.recipe.oat = !!front.order.oat;
+      state.recipe.sugar = front.order.sugar || 0;
+    } else {
+      resetRecipe();
+    }
+    if (state.cup) state.cup.held = false;
+    if (state.cup && !state.cup.ready && !state.pouring) tryPour();
+    if (state.cup && state.cup.ready) serveCup(front);
+  }
+
+  function updateWorkers(dt) {
+    if (state.mode !== "play") return;
+    if (!state.workersReady && stallBox().workers >= 2) {
+      state.workersReady = true;
+      startWorkerAuto();
+    }
+    if (!state.workersReady) return;
+    state.workerT -= dt;
+    if (state.workerPhase === "auto") {
+      runWorkerShift();
+      if (state.mode === "play" && state.workerT <= 0) startWorkerCooldown();
+    } else if (state.workerPhase === "cooldown" && state.workerT <= 0) {
+      startWorkerAuto();
+    }
+  }
+
+  function drawWorkerStatus() {
+    if (state.mode !== "play" || !state.workersReady || !state.layout) return;
+    const L = state.layout;
+    const secs = Math.max(0, Math.ceil(state.workerT));
+    const auto = state.workerPhase === "auto";
+    const text = auto
+      ? "Workers automated · " + secs + "s left"
+      : "Manual work · workers return in " + secs + "s";
+    ctx.font = "bold " + (L.compact ? 12 : 13) + "px Trebuchet MS, sans-serif";
+    const tw = Math.min(state.w - 20, ctx.measureText(text).width + 22);
+    const x = (state.w - tw) / 2;
+    const y = L.hudH + 6;
+    ctx.fillStyle = auto ? "rgba(47, 111, 78, 0.92)" : "rgba(40, 22, 16, 0.88)";
+    roundRect(x, y, tw, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = "#fff6e8";
+    ctx.textAlign = "center";
+    ctx.fillText(text, state.w / 2, y + 16, tw - 10);
   }
 
   function roundRect(x, y, w, h, r) {
@@ -1783,7 +1872,7 @@
       ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 100));
+      const ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 100));
       ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1795,7 +1884,7 @@
       ctx.font = (L.compact ? 20 : 22) + "px Trebuchet MS, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      let ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 98));
+      let ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 98));
       ctx.fillText(waitEmoji(c), clamp(c.x, 18, state.w - 18), ey);
       ctx.textBaseline = "alphabetic";
       return;
@@ -1843,7 +1932,7 @@
     const L = state.layout;
     const font = L.compact ? 12 : 13;
     const stall = stallBox();
-    let topMin = L.hudH + 8;
+    let topMin = L.hudH + 8 + (state.workersReady ? 30 : 0);
     if (state.messageT > 0) topMin += 36;
 
     let maxW = L.portrait ? state.w - 24 - state.safe.l - state.safe.r : Math.min(250, state.w - stall.right - 28);
@@ -2314,13 +2403,14 @@
         ctx.font = (L.compact ? 22 : 24) + "px Trebuchet MS, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const ey = Math.max(L.hudH + 18, c.y - (L.short ? 86 : 100));
+        const ey = Math.max(L.hudH + 18 + (state.workersReady ? 30 : 0), c.y - (L.short ? 86 : 100));
         ctx.fillText(c.reaction, clamp(c.x, 18, state.w - 18), ey);
         ctx.textBaseline = "alphabetic";
       }
     }
 
     drawHud();
+    drawWorkerStatus();
     drawPause();
     if (state.mode === "title") drawTitle();
     if (state.mode === "win") drawWin();
@@ -2412,11 +2502,15 @@
       lastDrop: state.lastDrop,
       paused: state.paused,
       pause: pauseButton(),
+      workersReady: state.workersReady,
+      workerPhase: state.workerPhase,
+      workerT: state.workerT,
+      workerCount: state.layout ? stallBox().workers : 1,
       portfolio: (() => {
         const el = portfolioButton();
         if (!el) return null;
         const r = el.getBoundingClientRect();
-        return { x: r.left, y: r.top, w: r.width, h: r.height, href: el.href, target: el.target, rel: el.rel };
+        return { x: r.left, y: r.top, w: r.width, h: r.height, href: el.href, target: el.target, rel: el.rel, label: el.getAttribute("aria-label"), title: el.title };
       })(),
       message: state.messageT > 0 ? state.message : "",
       status: statusBox(),
